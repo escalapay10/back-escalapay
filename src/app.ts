@@ -1,10 +1,38 @@
 import express from "express";
+import cors from "cors";
 import errorHandler from "./middleware/errorHandler.js";
 import authRoutes from "./modules/auth/routes/auth.routes.js";
 import walletRoutes from "./modules/wallet/routes/wallet.routes.js";
 import ratesRoutes from "./modules/rates/routes/rates.routes.js";
 
 const app = express();
+
+// Configuración de CORS para frontend local y despliegues Vercel
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Permite solicitudes sin Origin, como herramientas de backend.
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      const isLocal = origin === "http://localhost:5173";
+
+      // Valida que el origen pertenezca realmente a un dominio de Vercel.
+      const isVercelPreview = /^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(
+        origin
+      );
+
+      if (isLocal || isVercelPreview) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Origin not allowed by CORS"));
+    },
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Authorization", "Content-Type"],
+  })
+);
 
 app.use(express.json());
 
