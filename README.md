@@ -554,13 +554,13 @@ npx tsc --project tests/tsconfig.json --noEmit
 - Creación de wallet asociada al usuario.
 - Creación de balances iniciales en USD, EUR y ARS.
 - Consulta autenticada de balances mediante `GET /api/wallet/balances`.
+- Configuración de CORS para integración con el Frontend, incluyendo entorno local y previews de Vercel.
+- Despliegue del Backend.
 - Pruebas automatizadas de los módulos implementados.
 
 ### Pendientes
 
 - Estandarización de los códigos de error de API.
-- Configuración de CORS para la integración con Frontend.
-- Despliegue del Backend.
 - Implementación de operaciones financieras.
 - Registro de transacciones y ledger.
 - Depósitos, compras, ventas y operaciones de cambio.
