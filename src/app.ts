@@ -18,12 +18,9 @@ app.use(
 
       const isLocal = origin === "http://localhost:5173";
 
-      // Valida que el origen pertenezca realmente a un dominio de Vercel.
-      const isVercelPreview = /^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(
-        origin
-      );
+      const isProduction = origin === "https://frontend-escalapay.vercel.app";
 
-      if (isLocal || isVercelPreview) {
+      if (isLocal || isProduction) {
         return callback(null, true);
       }
 
