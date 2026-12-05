@@ -1,3 +1,4 @@
+
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
@@ -36,7 +37,13 @@ export const authenticateToken = (
     // Verificamos que el token sea válido.
     const decoded = jwt.verify(token, secret);
 
-    if (typeof decoded !== "object" || !decoded.sub) {
+    // Validamos que el token tenga un sub de tipo string y no esté vacío.
+    if (
+      typeof decoded !== "object" ||
+      decoded === null ||
+      typeof decoded.sub !== "string" ||
+      decoded.sub.trim().length === 0
+    ) {
       res.status(401).json({ message: "Token inválido" });
       return;
     }
