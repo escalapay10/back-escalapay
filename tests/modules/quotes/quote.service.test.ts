@@ -1,14 +1,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { ZodError } from "zod"
-import { prepareQuote } from "../../../src/modules/quotes/services/quote.service.js"
+import { prepareQuote, createQuote } from "../../../src/modules/quotes/services/quote.service.js"
 import { getFxRates } from "../../../src/services/fxService.js"
 import { FxServiceError, QuoteAmountError } from "../../../src/errors/index.js"
+import { saveQuote } from "../../../src/modules/quotes/repositories/quote.repository.js"
 
 vi.mock("../../../src/services/fxService.js", () => ({
     getFxRates: vi.fn()
 }))
 
+vi.mock(
+    "../../../src/modules/quotes/repositories/quote.repository.js",
+    () => ({
+        saveQuote: vi.fn()
+    })
+)
+
 const getFxRatesMock = vi.mocked(getFxRates)
+const saveQuoteMock = vi.mocked(saveQuote)
 
 describe("Servicio de cotizaciones", () => {
     beforeEach(() => {
@@ -159,5 +168,85 @@ describe("Servicio de cotizaciones", () => {
         expect(result.feeAmount).toBe("0.05")
         expect(result.amountToConvert).toBe("4.95")
         expect(result.targetAmount).toBe("4.55")
+    })
+
+    it("Debe guardar la cotización con su usuario y devolver el identificador", async () => {
+        const userId = "550e8400-e29b-41d4-a716-446655440000"
+        const quoteId = "550e8400-e29b-41d4-a716-446655440001"
+
+        getFxRatesMock.mockResolvedValue([
+            {
+                base: "USD",
+                quote: "EUR",
+                rate: 0.92,
+                date: "2026-11-25",
+                provider: "frankfurter"
+            }
+        ])
+
+        saveQuoteMock.mockResolvedValue(quoteId)
+
+        const result = await createQuote(userId, {
+            sourceCurrency: "USD",
+            targetCurrency: "EUR",
+            amount: "100.00",
+            mode: "SEND"
+        })
+
+        expect(saveQuoteMock).toHaveBeenCalledExactlyOnceWith(
+            userId,
+            expect.objectContaining({
+                sourceCurrency: "USD",
+                targetCurrency: "EUR",
+                sourceAmount: "100.00",
+                feeAmount: "1.00",
+                targetAmount: "91.08",
+                createdAt: "2026-11-26T16:30:00.000Z",
+                expiresAt: "2026-11-26T16:31:00.000Z"
+            })
+        )
+
+        expect(result.quoteId).toBe(quoteId)
+        expect(result.sourceAmount).toBe("100.00")
+        expect(result.targetAmount).toBe("91.08")
+    })
+
+    it("Debe propagar el error si falla el guardado de la cotización", async () => {
+        getFxRatesMock.mockResolvedValue([
+            {
+                base: "USD",
+                quote: "EUR",
+                rate: 0.92,
+                date: "2026-11-25",
+                provider: "frankfurter"
+            }
+        ])
+
+        const error = new Error("No se pudo guardar la cotización")
+
+        saveQuoteMock.mockRejectedValue(error)
+
+        await expect(
+            createQuote("550e8400-e29b-41d4-a716-446655440000", {
+                sourceCurrency: "USD",
+                targetCurrency: "EUR",
+                amount: "100.00",
+                mode: "SEND"
+            })
+        ).rejects.toBe(error)
+    })
+
+    it("No debe guardar ni consultar tasas si el pedido es inválido", async () => {
+        await expect(
+            createQuote("550e8400-e29b-41d4-a716-446655440000", {
+                sourceCurrency: "USD",
+                targetCurrency: "USD",
+                amount: "100.00",
+                mode: "SEND"
+            })
+        ).rejects.toBeInstanceOf(ZodError)
+
+        expect(getFxRatesMock).not.toHaveBeenCalled()
+        expect(saveQuoteMock).not.toHaveBeenCalled()
     })
 })

@@ -17,3 +17,7 @@ export interface QuoteDraft extends QuoteAmounts {
     createdAt: string
     expiresAt: string
 }
+
+export interface QuoteResponse extends QuoteDraft {
+    quoteId: string
+}

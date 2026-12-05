@@ -1,10 +1,11 @@
 import { getQuoteConfig } from "../../../config/quotes.js"
 import { FxServiceError, QuoteAmountError, QuoteMinimumAmountError } from "../../../errors/index.js"
 import { getFxRates } from "../../../services/fxService.js"
-import type { QuoteDraft } from "../../../types/quote.types.js"
+import type { QuoteDraft, QuoteResponse } from "../../../types/quote.types.js"
 import { quoteRequestSchema, quoteAmountSchema } from "../schemas/quote.schema.js"
 import { calculateQuoteAmounts } from "./quoteCalculator.js"
 import { Decimal } from "decimal.js"
+import { saveQuote } from "../repositories/quote.repository.js"
 
 export async function prepareQuote(
     input: unknown
@@ -60,5 +61,19 @@ export async function prepareQuote(
         provider: rate.provider,
         createdAt: createdAt.toISOString(),
         expiresAt: expiresAt.toISOString()
+    }
+}
+
+export async function createQuote(
+    userId: string,
+    input: unknown
+): Promise<QuoteResponse> {
+    const draft = await prepareQuote(input)
+
+    const quoteId = await saveQuote(userId, draft)
+
+    return {
+        quoteId,
+        ...draft
     }
 }

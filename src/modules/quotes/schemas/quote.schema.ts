@@ -26,6 +26,9 @@ export const quoteRequestSchema = z.object({
         sourceCurrency !== targetCurrency,
     {
         message: "Las monedas de origen y destino deben ser distintas",
-        path: ["targetCurrency"]
+        path: ["targetCurrency"],
+        params: {
+            reason: "SAME_CURRENCY"
+        }
     }
 )
