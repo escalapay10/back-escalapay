@@ -32,14 +32,22 @@ export const createDeposit = async ({
     throw new AppError(400, "Amount must be greater than zero", "INVALID_AMOUNT");
   }
 
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      idempotencyKey
+    )
+  ) {
     throw new AppError(400, "Invalid idempotency key", "INVALID_IDEMPOTENCY_KEY");
   }
 
   const client = await pool.connect();
 
+  let transactionStarted = false;
+  let destroyClient = false;
+
   try {
     await client.query("BEGIN");
+    transactionStarted = true;
 
     const walletResult = await client.query(
       "SELECT id FROM wallets WHERE user_id = $1 FOR UPDATE",
@@ -77,6 +85,7 @@ export const createDeposit = async ({
       }
 
       await client.query("COMMIT");
+      transactionStarted = false;
 
       return {
         transaction: existing,
@@ -130,6 +139,7 @@ export const createDeposit = async ({
     );
 
     await client.query("COMMIT");
+    transactionStarted = false;
 
     return {
       transaction,
@@ -137,9 +147,27 @@ export const createDeposit = async ({
       replayed: false,
     };
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (transactionStarted) {
+      try {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+      } catch (rollbackError) {
+        // Si falla el rollback, descartamos la conexión del pool.
+        destroyClient = true;
+
+        // Registramos el error secundario sin reemplazar el original.
+        console.error(
+          "Error al revertir la transacción del depósito:",
+          rollbackError
+        );
+      }
+    }
+
+    // Conservamos el error original que provocó el fallo.
     throw error;
   } finally {
-    client.release();
+    // Si la conexión no pudo revertir la transacción,
+    // se destruye en lugar de reutilizarse.
+    client.release(destroyClient);
   }
 };
