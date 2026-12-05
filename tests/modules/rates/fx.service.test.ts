@@ -1,17 +1,23 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { ZodError } from "zod"
-import { getFxRates } from "../../src/services/fxService.js"
-import { getFrankfurterRates, getExchangeRateApiRates } from "../../src/client/index.js"
-import { HttpClientError, FxServiceError } from "../../src/errors/index.js"
-import { logger, fxCache } from "../../src/utils/index.js"
-import type { FxRate } from "../../src/types/fx.types.js"
+import { getFxRates } from "../../../src/modules/rates/services/fx.service.js"
+import { getFrankfurterRates } from "../../../src/modules/rates/client/frankfurterClient.js"
+import { getExchangeRateApiRates } from "../../../src/modules/rates/client/exchangeRateApiClient.js"
+import { HttpClientError } from "../../../src/errors/HttpClientError.js"
+import { FxServiceError } from "../../../src/modules/rates/errors/FxServiceError.js"
+import { logger } from "../../../src/utils/logger.js"
+import { fxCache } from "../../../src/modules/rates/utils/fxCache.js"
+import type { FxRate } from "../../../src/modules/rates/types/fx.types.js"
 
-vi.mock("../../src/client/index.js", () => ({
-    getFrankfurterRates: vi.fn(),
+vi.mock("../../../src/modules/rates/client/frankfurterClient.js", () => ({
+    getFrankfurterRates: vi.fn()
+}))
+
+vi.mock("../../../src/modules/rates/client/exchangeRateApiClient.js", () => ({
     getExchangeRateApiRates: vi.fn()
 }))
 
-vi.mock("../../src/utils/logger.js", () => ({
+vi.mock("../../../src/utils/logger.js", () => ({
     logger: {
         warn: vi.fn(),
         error: vi.fn()

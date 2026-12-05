@@ -9,10 +9,10 @@ import {
 import { ZodError } from "zod"
 import {
     getExchangeRateApiRates
-} from "../../src/client/exchangeRateApiClient.js"
-import { httpGet } from "../../src/utils/httpClient.js"
+} from "../../../src/modules/rates/client/exchangeRateApiClient.js"
+import { httpGet } from "../../../src/utils/httpClient.js"
 
-vi.mock("../../src/utils/httpClient.js", () => ({
+vi.mock("../../../src/utils/httpClient.js", () => ({
     httpGet: vi.fn()
 }))
 

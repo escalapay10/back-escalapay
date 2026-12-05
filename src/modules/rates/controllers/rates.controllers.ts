@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express"
 import { ratesQuerySchema } from "../schemas/rates.schema.js"
-import { getFxRates } from "../../../services/fxService.js"
-import { FxServiceError } from "../../../errors/index.js"
+import { getFxRates } from "../services/fx.service.js"
+import { FxServiceError } from "../errors/FxServiceError.js"
 
 export const getRates = async (
     req: Request,

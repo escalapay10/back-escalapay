@@ -1,7 +1,9 @@
 import type { Request, Response, NextFunction } from "express"
 import { quoteRequestSchema } from "../schemas/quote.schema.js"
 import { createQuote } from "../services/quote.service.js"
-import { FxServiceError, QuoteAmountError, QuoteMinimumAmountError } from "../../../errors/index.js"
+import { FxServiceError } from "../../rates/errors/FxServiceError.js"
+import { QuoteAmountError } from "../errors/QuoteAmountError.js"
+import { QuoteMinimumAmountError } from "../errors/QuoteMinimumAmountError.js"
 
 export const postQuote = async (
     req: Request,

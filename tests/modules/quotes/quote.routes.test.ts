@@ -11,12 +11,10 @@ import request from "supertest"
 import jwt from "jsonwebtoken"
 import quoteRoutes from "../../../src/modules/quotes/routes/quote.routes.js"
 import { createQuote } from "../../../src/modules/quotes/services/quote.service.js"
-import {
-    FxServiceError,
-    QuoteAmountError,
-    QuoteMinimumAmountError
-} from "../../../src/errors/index.js"
-import type { QuoteResponse } from "../../../src/types/quote.types.js"
+import { FxServiceError } from "../../../src/modules/rates/errors/FxServiceError.js"
+import { QuoteAmountError } from "../../../src/modules/quotes/errors/QuoteAmountError.js"
+import { QuoteMinimumAmountError } from "../../../src/modules/quotes/errors/QuoteMinimumAmountError.js"
+import type { QuoteResponse } from "../../../src/modules/quotes/types/quote.types.js"
 
 vi.mock("../../../src/modules/quotes/services/quote.service.js", () => ({
     createQuote: vi.fn()

@@ -1,5 +1,5 @@
 import { pool } from "../../../config/database.js"
-import type { QuoteDraft } from "../../../types/quote.types.js"
+import type { QuoteDraft } from "../types/quote.types.js"
 
 export async function saveQuote(
     userId: string,

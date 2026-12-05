@@ -11,3 +11,7 @@ const frankfurterRateSchema = z.object({
 export const frankfurterResponseSchema = z.array(
     frankfurterRateSchema
 ).min(1)
+
+export const frankfurterHistoryResponseSchema = z.array(
+    frankfurterRateSchema
+)

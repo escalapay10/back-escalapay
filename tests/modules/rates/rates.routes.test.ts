@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import express from "express"
 import request from "supertest"
 import ratesRoutes from "../../../src/modules/rates/routes/rates.routes.js"
-import { getFxRates } from "../../../src/services/fxService.js"
-import { FxServiceError } from "../../../src/errors/index.js"
+import { getFxRates } from "../../../src/modules/rates/services/fx.service.js"
+import { FxServiceError } from "../../../src/modules/rates/errors/FxServiceError.js"
 import jwt from "jsonwebtoken"
 
-vi.mock("../../../src/services/fxService.js", () => ({
+vi.mock("../../../src/modules/rates/services/fx.service.js", () => ({
     getFxRates: vi.fn()
 }))
 
