@@ -22,6 +22,7 @@ const generateToken = (userId: string): string => {
 };
 
 // Registramos un nuevo usuario en la base de datos.
+
 export const registerUser = async (data: RegisterDTO) => {
   const client = await pool.connect();
 
@@ -49,6 +50,19 @@ export const registerUser = async (data: RegisterDTO) => {
       [user.id]
     );
 
+    // Creamos los balances iniciales para USD, EUR y ARS.
+    await client.query(
+      `INSERT INTO balances (wallet_id, currency_id, amount)
+       SELECT w.id, c.id, 0.00
+       FROM wallets w
+       CROSS JOIN currencies c
+       WHERE w.user_id = $1
+         AND c.code IN ('USD', 'EUR', 'ARS')
+       ON CONFLICT (wallet_id, currency_id) DO NOTHING`,
+      [user.id]
+    );
+
+    // Confirmamos la creación del usuario, wallet y balances.
     await client.query("COMMIT");
 
     // Generamos el token de autenticación.
@@ -56,11 +70,11 @@ export const registerUser = async (data: RegisterDTO) => {
 
     return { user, token };
   } catch (error) {
-    // Revertimos las operaciones si ocurre un error.
+    // Revertimos todas las operaciones si ocurre un error.
     await client.query("ROLLBACK");
     throw error;
   } finally {
-    // Liberamos la conexión para que pueda reutilizarse.
+    // Liberamos la conexión.
     client.release();
   }
 };
