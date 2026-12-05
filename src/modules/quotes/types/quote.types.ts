@@ -1,4 +1,4 @@
-import type { FxProvider } from "./fx.types.js"
+import type { FxProvider } from "../../rates/types/fx.types.js"
 
 export interface QuoteAmounts {
     sourceAmount: string

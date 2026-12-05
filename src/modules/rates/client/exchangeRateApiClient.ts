@@ -1,4 +1,4 @@
-import { httpGet } from "../utils/index.js"
+import { httpGet } from "../../../utils/httpClient.js"
 import { fxRequestSchema } from "../schemas/fx.schema.js"
 import { exchangeRateApiResponseSchema } from "../schemas/exchangeRateApi.schema.js"
 import type { FxRate } from "../types/fx.types.js"

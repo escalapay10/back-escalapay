@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { quoteAmountSchema } from "../modules/quotes/schemas/quote.schema.js"
+import { quoteAmountSchema } from "../schemas/quote.schema.js"
 
 const numericSettingSchema = z.string()
     .trim()

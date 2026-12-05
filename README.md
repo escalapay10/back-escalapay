@@ -500,6 +500,105 @@ Los errores conocidos de Rates utilizan el formato `{ message, code }`. Por ejem
 
 Los errores inesperados se derivan al middleware general de errores de la aplicación.
 
+## 📈 Historial de tasas para el gráfico
+
+El historial consulta Frankfurter v2 y devuelve todos los puntos disponibles del par y período solicitados, ordenados por fecha, junto con un resumen de su evolución.
+
+### Endpoint
+
+```http
+GET /api/rates/history?from=USD&to=EUR&startDate=2026-11-23&endDate=2026-11-26
+Authorization: Bearer <token>
+```
+
+Requiere autenticación mediante el middleware JWT existente. Los parámetros se envían en la URL; la petición no lleva body.
+
+### Parámetros y período permitido
+
+| Parámetro | Tipo | Descripción |
+|---|---|---|
+| `from` | string | Moneda de origen. |
+| `to` | string | Moneda de destino, distinta de la moneda de origen. |
+| `startDate` | string | Fecha inicial en formato `YYYY-MM-DD`. |
+| `endDate` | string | Fecha final en formato `YYYY-MM-DD`. |
+
+Todos los parámetros son obligatorios. Las monedas se normalizan a mayúsculas y deben tener tres letras; la cobertura del historial depende del proveedor.
+
+- Solo se permiten fechas comprendidas entre el día actual y un año calendario atrás, con ambos límites incluidos.
+- El inicio no puede ser posterior al final y no se admiten fechas futuras.
+- Los límites se calculan utilizando UTC. Si hoy es 29 de febrero, el límite del año anterior es 28 de febrero.
+- Los filtros de 7, 30 y 90 días y el período personalizado utilizan este mismo endpoint, enviando las fechas correspondientes.
+- Para un filtro de N días incluyendo hoy, la fecha inicial es hoy menos N − 1 días, porque los extremos son inclusivos.
+
+### Respuesta exitosa — HTTP 200
+
+La respuesta es un objeto directo. Valores ilustrativos:
+
+```json
+{
+  "from": "USD",
+  "to": "EUR",
+  "startDate": "2026-11-23",
+  "endDate": "2026-11-26",
+  "provider": "frankfurter",
+  "points": [
+    { "date": "2026-11-23", "rate": 0.92 },
+    { "date": "2026-11-24", "rate": 0.90 },
+    { "date": "2026-11-25", "rate": 0.95 },
+    { "date": "2026-11-26", "rate": 0.93 }
+  ],
+  "summary": {
+    "initialRate": 0.92,
+    "finalRate": 0.93,
+    "minRate": 0.90,
+    "maxRate": 0.95,
+    "variationPercentage": 1.09
+  }
+}
+```
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `from` / `to` | string | Códigos normalizados de las monedas. Cada tasa indica unidades de destino por una unidad de origen. |
+| `startDate` / `endDate` | string | Fechas del período solicitado, no necesariamente las fechas del primer y último punto disponible. |
+| `provider` | string | Actualmente `frankfurter`. |
+| `points` | array | Todos los puntos disponibles, ordenados de la fecha más antigua a la más reciente. Cada uno contiene `date` como string `YYYY-MM-DD` y `rate` como number. |
+| `summary` | object o null | Resumen calculado con los puntos devueltos. Es null cuando no hay datos. |
+
+El resumen contiene:
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `initialRate` | number | Primera tasa disponible. |
+| `finalRate` | number | Última tasa disponible. |
+| `minRate` | number | Menor tasa del período. |
+| `maxRate` | number | Mayor tasa del período. |
+| `variationPercentage` | number | Variación porcentual: `(finalRate − initialRate) / initialRate × 100`, redondeada a dos decimales con decimal.js y ROUND_HALF_UP. |
+
+El frontend utiliza `points` para dibujar el gráfico y `summary` para mostrar sus indicadores. Un porcentaje `1.09` representa una suba del 1,09 %; un valor negativo representa una baja.
+
+Las tasas conservan sus valores numéricos; solo se redondea el porcentaje del resumen. El frontend aplica el formato visual, incluidos ceros finales, separadores y el signo de porcentaje.
+
+### Disponibilidad de datos
+
+- No se inventan puntos ni se completan fechas faltantes. Un período de siete días no garantiza siete observaciones.
+- Sin datos, se devuelve HTTP 200 con `points: []` y `summary: null`.
+- Con un solo punto, inicial, final, mínimo y máximo coinciden y la variación es cero.
+- Son tasas de referencia por fecha, no una serie de movimientos minuto a minuto.
+
+Esta consulta utiliza únicamente Frankfurter; no tiene fallback histórico con el plan gratuito de ExchangeRate-API. No sustituye tasas pasadas por tasas actuales ni utiliza la caché de consultas recientes. No requiere PostgreSQL para obtener los datos.
+
+### Errores del historial
+
+| Estado HTTP | `code` | Situación |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Parámetros faltantes o inválidos, monedas iguales, fechas invertidas o fuera del período permitido. |
+| 503 | `FX_HISTORY_UNAVAILABLE` | Fallo de la consulta externa o respuesta histórica inválida del proveedor. |
+
+Los errores conocidos utilizan `{ message, code }`. La autenticación puede responder HTTP 401 con el formato del middleware compartido. Los errores inesperados se derivan al manejo general.
+
+Este historial describe la evolución de referencia del proveedor. No es el historial de operaciones del usuario ni el registro persistente de las tasas utilizadas por EscalaPay.
+
 ## 🧮 Cotizador de cambios de moneda
 
 El módulo Quotes calcula las condiciones de un cambio de moneda y las guarda asociadas al usuario autenticado. Devuelve un `quoteId` para identificar la cotización al confirmar una operación.
@@ -663,6 +762,7 @@ Incluyen:
 - Endpoint de Rates: respuesta exitosa, rechazo de monedas iguales y fallo de proveedores, con el servicio FX simulado.
 - Cotizador: cálculo decimal, redondeo, validación del pedido, mínimos, vigencia, creación con guardado simulado y errores del servicio.
 - Endpoint de Quotes: respuesta autenticada, asociación al usuario del JWT, códigos de error y rechazo de solicitudes sin token, con el servicio simulado.
+- Historial de tasas: límites de fechas, consulta y ordenamiento del proveedor, cálculo del resumen, períodos sin datos y endpoint protegido con JWT, utilizando mocks de las capas externas correspondientes.
 
 Las consultas externas se simulan y las pruebas de timeout y vencimiento utilizan temporizadores simulados, sin esperar los tiempos reales.
 
@@ -697,6 +797,7 @@ npx tsc --project tests/tsconfig.json --noEmit
 - Validación de datos con Zod y normalización al contrato compartido `FxRate`.
 - Servicio FX con fallback y caché en memoria.
 - Consulta de tasas mediante `GET /api/rates`, con validación de parámetros y respuesta acordada para el Frontend.
+- Evolución histórica mediante `GET /api/rates/history`, con puntos ordenados, resumen del período y consultas limitadas al último año.
 - Cotizador mediante `POST /api/quotes`, protegido con JWT, con cálculo decimal, comisión y mínimos configurables, vigencia y repositorio de guardado.
 - Configuración de PostgreSQL.
 - Sistema de migraciones de base de datos.
@@ -718,4 +819,4 @@ npx tsc --project tests/tsconfig.json --noEmit
 - Registro de transacciones y ledger.
 - Depósitos, compras, ventas y operaciones de cambio.
 - Reglas de cálculo, comisiones, precisión y atomicidad de operaciones.
-- Persistencia y consulta del historial de tasas según la coordinación del equipo.
+- Persistencia de las tasas utilizadas por EscalaPay, según la coordinación del equipo, independiente del historial del proveedor para el gráfico.

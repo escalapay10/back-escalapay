@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { fxRequestSchema } from "../../../schemas/fx.schema.js"
+import { fxRequestSchema } from "./fx.schema.js"
 
 export const ratesQuerySchema = z.object({
     from: z.string(),

@@ -1,5 +1,5 @@
 import { Decimal } from "decimal.js"
-import type { QuoteAmounts } from "../../../types/quote.types.js"
+import type { QuoteAmounts } from "../types/quote.types.js"
 
 const QuoteDecimal = Decimal.clone({
     precision: 40,
