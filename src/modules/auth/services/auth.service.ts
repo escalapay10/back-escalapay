@@ -1,3 +1,4 @@
+
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { pool } from "../../../config/database.js";
@@ -49,18 +50,32 @@ export const registerUser = async (data: RegisterDTO) => {
       [user.id]
     );
 
-    await client.query("COMMIT");
+    // Creamos los balances iniciales para USD, EUR y ARS.
+    await client.query(
+      `INSERT INTO balances (wallet_id, currency_id, amount)
+       SELECT w.id, c.id, 0.00
+       FROM wallets w
+       CROSS JOIN currencies c
+       WHERE w.user_id = $1
+         AND c.code IN ('USD', 'EUR', 'ARS')
+       ON CONFLICT (wallet_id, currency_id) DO NOTHING`,
+      [user.id]
+    );
 
-    // Generamos el token de autenticación.
+    // Generamos el token antes de confirmar la transacción.
+    // Si falla, el registro podrá revertirse.
     const token = generateToken(user.id);
+
+    // Confirmamos la creación del usuario, wallet y balances.
+    await client.query("COMMIT");
 
     return { user, token };
   } catch (error) {
-    // Revertimos las operaciones si ocurre un error.
+    // Revertimos todas las operaciones si ocurre un error.
     await client.query("ROLLBACK");
     throw error;
   } finally {
-    // Liberamos la conexión para que pueda reutilizarse.
+    // Liberamos la conexión.
     client.release();
   }
 };
@@ -104,6 +119,7 @@ export const loginUser = async (data: LoginDTO) => {
 
   return { user, token };
 };
+
 // Consultamos los datos públicos del usuario autenticado.
 export const getCurrentUser = async (userId: string) => {
   const result = await pool.query(

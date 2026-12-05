@@ -1,14 +1,21 @@
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockQuery, mockConnect, mockClientQuery, mockRelease, mockHash, mockCompare } =
-  vi.hoisted(() => ({
-    mockQuery: vi.fn(),
-    mockConnect: vi.fn(),
-    mockClientQuery: vi.fn(),
-    mockRelease: vi.fn(),
-    mockHash: vi.fn(),
-    mockCompare: vi.fn(),
-  }));
+const {
+  mockQuery,
+  mockConnect,
+  mockClientQuery,
+  mockRelease,
+  mockHash,
+  mockCompare,
+} = vi.hoisted(() => ({
+  mockQuery: vi.fn(),
+  mockConnect: vi.fn(),
+  mockClientQuery: vi.fn(),
+  mockRelease: vi.fn(),
+  mockHash: vi.fn(),
+  mockCompare: vi.fn(),
+}));
 
 vi.mock("../../../src/config/database.js", () => ({
   pool: {
@@ -56,6 +63,7 @@ describe("Auth Service", () => {
         ],
       }) // INSERT user
       .mockResolvedValueOnce({ rows: [] }) // INSERT wallet
+      .mockResolvedValueOnce({ rows: [] }) // INSERT balances
       .mockResolvedValueOnce({ rows: [] }); // COMMIT
 
     const result = await registerUser({
@@ -68,7 +76,40 @@ describe("Auth Service", () => {
     expect(result.user.id).toBe("user-123");
     expect(result.token).toBeDefined();
     expect(mockHash).toHaveBeenCalled();
+    expect(mockClientQuery).toHaveBeenCalledWith("COMMIT");
     expect(mockRelease).toHaveBeenCalled();
+  });
+
+  it("Debe revertir el registro si JWT_SECRET no está configurado", async () => {
+    delete process.env.JWT_SECRET;
+
+    mockHash.mockResolvedValue("hashed-password");
+
+    mockClientQuery
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: "user-123",
+            name: "Mariana",
+            email: "mariana@test.com",
+          },
+        ],
+      }) // INSERT user
+      .mockResolvedValueOnce({ rows: [] }) // INSERT wallet
+      .mockResolvedValueOnce({ rows: [] }); // INSERT balances
+
+    await expect(
+      registerUser({
+        name: "Mariana",
+        email: "mariana@test.com",
+        password: "Password123",
+      })
+    ).rejects.toThrow("JWT_SECRET no está configurado");
+
+    expect(mockClientQuery).toHaveBeenCalledWith("ROLLBACK");
+    expect(mockClientQuery).not.toHaveBeenCalledWith("COMMIT");
+    expect(mockRelease).toHaveBeenCalledOnce();
   });
 
   it("Debe iniciar sesión con credenciales válidas", async () => {
@@ -149,8 +190,8 @@ describe("Auth Service", () => {
   it("Debe rechazar si el usuario no existe al consultar su perfil", async () => {
     mockQuery.mockResolvedValue({ rows: [] });
 
-    await expect(getCurrentUser("user-inexistente")).rejects.toThrow(
-      "Usuario no encontrado"
-    );
+    await expect(
+      getCurrentUser("user-inexistente")
+    ).rejects.toThrow("Usuario no encontrado");
   });
 });
