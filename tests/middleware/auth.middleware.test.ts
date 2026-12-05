@@ -1,3 +1,4 @@
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
@@ -34,6 +35,7 @@ describe("Auth Middleware", () => {
 
     expect(next).toHaveBeenCalled();
     expect(res.status).not.toHaveBeenCalled();
+    expect((req as Request & { userId?: string }).userId).toBe("user-123");
   });
 
   it("Debe rechazar una solicitud sin token", () => {
@@ -54,6 +56,51 @@ describe("Auth Middleware", () => {
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({
       message: "Token inválido o expirado",
+    });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("Debe rechazar un token sin sub", () => {
+    const token = jwt.sign({ email: "test@test.com" }, secret);
+
+    req.headers.authorization = `Bearer ${token}`;
+
+    authenticateToken(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({
+      message: "Token inválido",
+    });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("Debe rechazar un token con sub vacío", () => {
+    const token = jwt.sign({ sub: "   " }, secret);
+
+    req.headers.authorization = `Bearer ${token}`;
+
+    authenticateToken(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({
+      message: "Token inválido",
+    });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("Debe rechazar un token cuyo sub no sea una cadena", () => {
+    const token = jwt.sign(
+      { sub: 123 } as unknown as jwt.JwtPayload,
+      secret
+    );
+
+    req.headers.authorization = `Bearer ${token}`;
+
+    authenticateToken(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({
+      message: "Token inválido",
     });
     expect(next).not.toHaveBeenCalled();
   });
