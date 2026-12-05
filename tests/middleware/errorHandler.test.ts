@@ -26,8 +26,9 @@ describe("Global Error Handler", () => {
     expect(response.status).toBe(500);
     expect(response.body).toEqual({
       status: "error",
+      code: "INTERNAL_SERVER_ERROR",
       message: "Internal server error",
-    });
+      });
 
     expect(consoleSpy).toHaveBeenCalled();
   });

@@ -1,8 +1,11 @@
 import { ZodError } from "zod"
-import { getFrankfurterRates, getExchangeRateApiRates } from "../client/index.js"
-import { HttpClientError, FxServiceError } from "../errors/index.js"
+import { getFrankfurterRates } from "../client/frankfurterClient.js"
+import { getExchangeRateApiRates } from "../client/exchangeRateApiClient.js"
+import { HttpClientError } from "../../../errors/HttpClientError.js"
+import { FxServiceError } from "../errors/FxServiceError.js"
 import { fxRequestSchema } from "../schemas/fx.schema.js"
-import { logger, fxCache } from "../utils/index.js"
+import { logger } from "../../../utils/logger.js"
+import { fxCache } from "../utils/fxCache.js"
 import type { FxRate } from "../types/fx.types.js"
 
 export async function getFxRates(

@@ -1,7 +1,7 @@
 
 import type { Request, Response, NextFunction } from "express";
 import { getBalancesByUserId } from "../services/wallet.service.js";
-import { createDeposit } from "../../../services/deposit.service.js";
+import { createDeposit } from "../services/deposit.service.js";
 
 export const getBalances = async (
   req: Request,

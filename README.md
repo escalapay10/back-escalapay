@@ -1,6 +1,6 @@
 # EscalaPay – Backend 💱
 
-Backend de EscalaPay, una plataforma orientada a la gestión de pagos y operaciones financieras. Este repositorio contiene la aplicación Express, la autenticación de usuarios, la gestión inicial de wallets y balances, y los servicios de consulta de tipos de cambio, con validación de datos, proveedores externos, fallback y caché en memoria.
+Backend de EscalaPay, una plataforma orientada a la gestión de pagos y operaciones financieras. Este repositorio contiene la aplicación Express, la autenticación de usuarios, la gestión inicial de wallets y balances, los servicios de consulta de tipos de cambio y el cotizador de cambios de moneda, con validación de datos, proveedores externos, fallback y caché en memoria.
 
 ## 🛠️ Tecnologías
 
@@ -14,13 +14,14 @@ Backend de EscalaPay, una plataforma orientada a la gestión de pagos y operacio
 - Supertest para pruebas HTTP de la aplicación.
 - JWT para autenticación.
 - bcrypt para el manejo seguro de contraseñas.
+- decimal.js para cálculos monetarios y redondeo decimal.
 
 ## 📁 Estructura del proyecto
 
 ```text
 src/
 ├── client/                   # Integraciones con proveedores externos
-├── config/                   # Configuración de conexión a PostgreSQL
+├── config/                   # Conexión a PostgreSQL y configuración del cotizador
 ├── database/
 │   ├── migrations/            # Migraciones SQL
 │   ├── migrate.ts             # Ejecutor de migraciones
@@ -35,6 +36,12 @@ src/
 │   │   ├── routes/            # Rutas de autenticación
 │   │   ├── schemas/            # Validaciones de autenticación
 │   │   └── services/           # Lógica de autenticación
+│   ├── quotes/
+│   │   ├── controllers/       # Respuestas HTTP y errores del cotizador
+│   │   ├── repositories/      # Guardado de cotizaciones en PostgreSQL
+│   │   ├── routes/            # Ruta protegida de cotizaciones
+│   │   ├── schemas/           # Validación del pedido
+│   │   └── services/          # Cálculo y creación de cotizaciones
 │   └── wallet/
 │       ├── controllers/       # Controladores de Wallet
 │       ├── routes/            # Rutas de Wallet
@@ -52,6 +59,7 @@ tests/
 ├── middleware/
 ├── modules/
 │   ├── auth/
+│   ├── quotes/
 │   └── wallet/
 ├── services/
 ├── utils/
@@ -98,6 +106,12 @@ LOG_LEVEL=info
 EXCHANGE_RATE_API_KEY=
 FX_CACHE_TTL_MS=300000
 
+QUOTE_FEE_PERCENTAGE=1
+QUOTE_TTL_SECONDS=60
+QUOTE_MIN_USD=5.00
+QUOTE_MIN_EUR=5.00
+QUOTE_MIN_ARS=10000.00
+
 DATABASE_URL=
 JWT_SECRET=
 ```
@@ -108,6 +122,11 @@ JWT_SECRET=
 | `LOG_LEVEL` | Nivel mínimo de logs: `debug`, `info`, `warn` o `error`. Admite `silent` para desactivarlos. El valor predeterminado es `info`. |
 | `EXCHANGE_RATE_API_KEY` | Clave necesaria para consultar ExchangeRate-API, el proveedor secundario. |
 | `FX_CACHE_TTL_MS` | Tiempo de validez de la caché en milisegundos. Si falta o no es un número positivo y finito, se utilizan `300000` ms, equivalentes a cinco minutos. |
+| `QUOTE_FEE_PERCENTAGE` | Porcentaje de comisión del cotizador. El valor predeterminado es `1`, equivalente al 1 %. |
+| `QUOTE_TTL_SECONDS` | Vigencia de la cotización en segundos. El valor predeterminado es `60`. |
+| `QUOTE_MIN_USD` | Importe mínimo de origen en USD. El valor predeterminado es `5.00`. |
+| `QUOTE_MIN_EUR` | Importe mínimo de origen en EUR. El valor predeterminado es `5.00`. |
+| `QUOTE_MIN_ARS` | Importe mínimo de origen en ARS. El valor predeterminado es `10000.00`. |
 | `DATABASE_URL` | Cadena de conexión a PostgreSQL. |
 | `JWT_SECRET` | Clave secreta utilizada para firmar y verificar los JWT. |
 
@@ -481,6 +500,236 @@ Los errores conocidos de Rates utilizan el formato `{ message, code }`. Por ejem
 
 Los errores inesperados se derivan al middleware general de errores de la aplicación.
 
+## 📈 Historial de tasas para el gráfico
+
+El historial consulta Frankfurter v2 y devuelve todos los puntos disponibles del par y período solicitados, ordenados por fecha, junto con un resumen de su evolución.
+
+### Endpoint
+
+```http
+GET /api/rates/history?from=USD&to=EUR&startDate=2026-11-23&endDate=2026-11-26
+Authorization: Bearer <token>
+```
+
+Requiere autenticación mediante el middleware JWT existente. Los parámetros se envían en la URL; la petición no lleva body.
+
+### Parámetros y período permitido
+
+| Parámetro | Tipo | Descripción |
+|---|---|---|
+| `from` | string | Moneda de origen. |
+| `to` | string | Moneda de destino, distinta de la moneda de origen. |
+| `startDate` | string | Fecha inicial en formato `YYYY-MM-DD`. |
+| `endDate` | string | Fecha final en formato `YYYY-MM-DD`. |
+
+Todos los parámetros son obligatorios. Las monedas se normalizan a mayúsculas y deben tener tres letras; la cobertura del historial depende del proveedor.
+
+- Solo se permiten fechas comprendidas entre el día actual y un año calendario atrás, con ambos límites incluidos.
+- El inicio no puede ser posterior al final y no se admiten fechas futuras.
+- Los límites se calculan utilizando UTC. Si hoy es 29 de febrero, el límite del año anterior es 28 de febrero.
+- Los filtros de 7, 30 y 90 días y el período personalizado utilizan este mismo endpoint, enviando las fechas correspondientes.
+- Para un filtro de N días incluyendo hoy, la fecha inicial es hoy menos N − 1 días, porque los extremos son inclusivos.
+
+### Respuesta exitosa — HTTP 200
+
+La respuesta es un objeto directo. Valores ilustrativos:
+
+```json
+{
+  "from": "USD",
+  "to": "EUR",
+  "startDate": "2026-11-23",
+  "endDate": "2026-11-26",
+  "provider": "frankfurter",
+  "points": [
+    { "date": "2026-11-23", "rate": 0.92 },
+    { "date": "2026-11-24", "rate": 0.90 },
+    { "date": "2026-11-25", "rate": 0.95 },
+    { "date": "2026-11-26", "rate": 0.93 }
+  ],
+  "summary": {
+    "initialRate": 0.92,
+    "finalRate": 0.93,
+    "minRate": 0.90,
+    "maxRate": 0.95,
+    "variationPercentage": 1.09
+  }
+}
+```
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `from` / `to` | string | Códigos normalizados de las monedas. Cada tasa indica unidades de destino por una unidad de origen. |
+| `startDate` / `endDate` | string | Fechas del período solicitado, no necesariamente las fechas del primer y último punto disponible. |
+| `provider` | string | Actualmente `frankfurter`. |
+| `points` | array | Todos los puntos disponibles, ordenados de la fecha más antigua a la más reciente. Cada uno contiene `date` como string `YYYY-MM-DD` y `rate` como number. |
+| `summary` | object o null | Resumen calculado con los puntos devueltos. Es null cuando no hay datos. |
+
+El resumen contiene:
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `initialRate` | number | Primera tasa disponible. |
+| `finalRate` | number | Última tasa disponible. |
+| `minRate` | number | Menor tasa del período. |
+| `maxRate` | number | Mayor tasa del período. |
+| `variationPercentage` | number | Variación porcentual: `(finalRate − initialRate) / initialRate × 100`, redondeada a dos decimales con decimal.js y ROUND_HALF_UP. |
+
+El frontend utiliza `points` para dibujar el gráfico y `summary` para mostrar sus indicadores. Un porcentaje `1.09` representa una suba del 1,09 %; un valor negativo representa una baja.
+
+Las tasas conservan sus valores numéricos; solo se redondea el porcentaje del resumen. El frontend aplica el formato visual, incluidos ceros finales, separadores y el signo de porcentaje.
+
+### Disponibilidad de datos
+
+- No se inventan puntos ni se completan fechas faltantes. Un período de siete días no garantiza siete observaciones.
+- Sin datos, se devuelve HTTP 200 con `points: []` y `summary: null`.
+- Con un solo punto, inicial, final, mínimo y máximo coinciden y la variación es cero.
+- Son tasas de referencia por fecha, no una serie de movimientos minuto a minuto.
+
+Esta consulta utiliza únicamente Frankfurter; no tiene fallback histórico con el plan gratuito de ExchangeRate-API. No sustituye tasas pasadas por tasas actuales ni utiliza la caché de consultas recientes. No requiere PostgreSQL para obtener los datos.
+
+### Errores del historial
+
+| Estado HTTP | `code` | Situación |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Parámetros faltantes o inválidos, monedas iguales, fechas invertidas o fuera del período permitido. |
+| 503 | `FX_HISTORY_UNAVAILABLE` | Fallo de la consulta externa o respuesta histórica inválida del proveedor. |
+
+Los errores conocidos utilizan `{ message, code }`. La autenticación puede responder HTTP 401 con el formato del middleware compartido. Los errores inesperados se derivan al manejo general.
+
+Este historial describe la evolución de referencia del proveedor. No es el historial de operaciones del usuario ni el registro persistente de las tasas utilizadas por EscalaPay.
+
+## 🧮 Cotizador de cambios de moneda
+
+El módulo Quotes calcula las condiciones de un cambio de moneda y las guarda asociadas al usuario autenticado. Devuelve un `quoteId` para identificar la cotización al confirmar una operación.
+
+Crear una cotización no reserva ni modifica saldos. La ejecución de la operación utiliza las condiciones guardadas y se gestiona desde el módulo de operaciones.
+
+### Endpoint
+
+```http
+POST /api/quotes
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+El usuario se obtiene del JWT mediante el middleware de autenticación existente. No se reciben `userId`, tasas ni comisiones calculadas por el Frontend en el contrato de solicitud.
+
+### Solicitud
+
+```json
+{
+  "sourceCurrency": "USD",
+  "targetCurrency": "EUR",
+  "amount": "100.00",
+  "mode": "SEND"
+}
+```
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `sourceCurrency` | string | Moneda que entrega el usuario: USD, EUR o ARS. |
+| `targetCurrency` | string | Moneda que recibe, distinta de la moneda de origen. |
+| `amount` | string | Importe total de origen, incluida la comisión. Debe ser positivo, con hasta 16 dígitos enteros y un máximo de dos decimales. Se utiliza punto decimal y no se admiten separadores de miles. |
+| `mode` | string | Actualmente solo se admite `SEND`: el usuario indica cuánto entrega y el backend calcula cuánto recibe. |
+
+Todos los campos son obligatorios. Los códigos de moneda se normalizan eliminando espacios al inicio y al final y convirtiéndolos a mayúsculas.
+
+### Comisión, mínimos y redondeo
+
+- Comisión predeterminada del **1 %**, configurable y descontada del importe ingresado en la moneda de origen.
+- Sin spread comercial propio sobre la tasa de referencia.
+- Cálculos con `decimal.js`, conservando la precisión de la tasa utilizada.
+- Redondeo a dos decimales con `ROUND_HALF_UP`: al más cercano y, en caso de mitad exacta, hacia arriba.
+
+```text
+Comisión = redondear(importe de origen × porcentaje / 100, 2)
+Importe a convertir = importe de origen − comisión
+Importe recibido = redondear(importe a convertir × tasa, 2)
+```
+
+Se redondea primero la comisión y después el importe recibido. Los importes finales se expresan con dos decimales y se comprueba que el resultado sea positivo y esté dentro del rango permitido.
+
+Los mínimos se validan antes de consultar tasas y se aplican sobre el importe total de origen, antes de descontar la comisión:
+
+| Moneda de origen | Mínimo predeterminado |
+|---|---|
+| USD | `5.00` |
+| EUR | `5.00` |
+| ARS | `10000.00` |
+
+El cotizador reutiliza el servicio FX, incluida su caché vigente, sus reintentos y el fallback entre proveedores.
+
+### Respuesta exitosa — HTTP 201
+
+La respuesta es un objeto directo y se envía después de guardar correctamente la cotización. Ejemplo ilustrativo:
+
+```json
+{
+  "quoteId": "550e8400-e29b-41d4-a716-446655440000",
+  "mode": "SEND",
+  "sourceCurrency": "USD",
+  "targetCurrency": "EUR",
+  "sourceAmount": "100.00",
+  "feePercentage": 1,
+  "feeAmount": "1.00",
+  "amountToConvert": "99.00",
+  "exchangeRate": 0.92,
+  "targetAmount": "91.08",
+  "provider": "frankfurter",
+  "createdAt": "2026-11-26T16:30:00.000Z",
+  "expiresAt": "2026-11-26T16:31:00.000Z"
+}
+```
+
+| Campo | Descripción |
+|---|---|
+| `quoteId` | Identificador UUID de la cotización guardada. |
+| `mode` | `SEND`: el usuario ingresó cuánto desea entregar. |
+| `sourceCurrency` / `targetCurrency` | Monedas de origen y destino. |
+| `sourceAmount` | Total que se descontaría del saldo de origen, incluida la comisión. |
+| `feePercentage` | Porcentaje utilizado; `1` representa 1 %. |
+| `feeAmount` | Comisión expresada en la moneda de origen. |
+| `amountToConvert` | Importe de origen restante después de descontar la comisión. |
+| `exchangeRate` | Unidades de destino por cada unidad de origen, antes de la comisión. |
+| `targetAmount` | Importe final que recibiría el usuario. |
+| `provider` | `frankfurter` o `exchange-rate-api`. |
+| `createdAt` | Fecha ISO de creación de la cotización. |
+| `expiresAt` | Fecha ISO hasta la que se mantienen sus condiciones. |
+
+Los importes monetarios son strings con dos decimales. La tasa y el porcentaje son valores numéricos.
+
+La vigencia predeterminada es de **60 segundos**, contados después de obtener la tasa y calcular los importes. `createdAt` no representa la fecha de publicación ni el momento de obtención de la tasa del proveedor.
+
+### Persistencia
+
+`prepareQuote()` valida y calcula las condiciones. `createQuote()` las guarda mediante el repositorio y agrega el identificador devuelto por PostgreSQL.
+
+El repositorio utiliza el pool compartido, una consulta parametrizada y `INSERT ... RETURNING id` sobre `quotes`. Conserva las condiciones y el usuario, dejando `used_at` en NULL al crear el registro. Si el guardado falla, no se devuelve una creación exitosa.
+
+### Errores del cotizador
+
+Los errores conocidos del controlador utilizan el formato `{ message, code }`:
+
+| Estado HTTP | `code` | Situación |
+|---|---|---|
+| 400 | `SAME_CURRENCY` | Las monedas de origen y destino son iguales. |
+| 400 | `QUOTE_AMOUNT_OUT_OF_RANGE` | El importe presente es inválido o el resultado convertido es cero o supera el rango permitido. |
+| 400 | `QUOTE_AMOUNT_BELOW_MINIMUM` | El importe es inferior al mínimo configurado para la moneda de origen. |
+| 400 | `VALIDATION_ERROR` | Faltan campos o existen otros datos inválidos, como monedas no admitidas o un modo distinto de SEND. |
+| 503 | `FX_PROVIDERS_UNAVAILABLE` | No se pudo obtener una tasa válida del servicio FX. |
+
+Ejemplo:
+
+```json
+{
+  "message": "El importe mínimo para cambiar USD es 5.00",
+  "code": "QUOTE_AMOUNT_BELOW_MINIMUM"
+}
+```
+
+La autenticación responde HTTP 401 cuando el token falta, es inválido o venció, con el formato del middleware compartido. Los errores inesperados, incluidos los de persistencia, se derivan al middleware general.
+
 ## 📝 Logger
 
 El Logger centralizado genera registros JSON con fecha ISO, nivel, mensaje y contexto adicional. El servicio FX lo utiliza para registrar fallos y el uso del proveedor de respaldo.
@@ -511,6 +760,9 @@ Incluyen:
 - Servicio Wallet.
 - Controlador Wallet.
 - Endpoint de Rates: respuesta exitosa, rechazo de monedas iguales y fallo de proveedores, con el servicio FX simulado.
+- Cotizador: cálculo decimal, redondeo, validación del pedido, mínimos, vigencia, creación con guardado simulado y errores del servicio.
+- Endpoint de Quotes: respuesta autenticada, asociación al usuario del JWT, códigos de error y rechazo de solicitudes sin token, con el servicio simulado.
+- Historial de tasas: límites de fechas, consulta y ordenamiento del proveedor, cálculo del resumen, períodos sin datos y endpoint protegido con JWT, utilizando mocks de las capas externas correspondientes.
 
 Las consultas externas se simulan y las pruebas de timeout y vencimiento utilizan temporizadores simulados, sin esperar los tiempos reales.
 
@@ -545,6 +797,8 @@ npx tsc --project tests/tsconfig.json --noEmit
 - Validación de datos con Zod y normalización al contrato compartido `FxRate`.
 - Servicio FX con fallback y caché en memoria.
 - Consulta de tasas mediante `GET /api/rates`, con validación de parámetros y respuesta acordada para el Frontend.
+- Evolución histórica mediante `GET /api/rates/history`, con puntos ordenados, resumen del período y consultas limitadas al último año.
+- Cotizador mediante `POST /api/quotes`, protegido con JWT, con cálculo decimal, comisión y mínimos configurables, vigencia y repositorio de guardado.
 - Configuración de PostgreSQL.
 - Sistema de migraciones de base de datos.
 - Creación y persistencia de usuarios.
@@ -565,4 +819,4 @@ npx tsc --project tests/tsconfig.json --noEmit
 - Registro de transacciones y ledger.
 - Depósitos, compras, ventas y operaciones de cambio.
 - Reglas de cálculo, comisiones, precisión y atomicidad de operaciones.
-- Persistencia y consulta del historial de tasas según la coordinación del equipo.
+- Persistencia de las tasas utilizadas por EscalaPay, según la coordinación del equipo, independiente del historial del proveedor para el gráfico.

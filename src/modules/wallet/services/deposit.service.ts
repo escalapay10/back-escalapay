@@ -1,7 +1,7 @@
 
 import { Decimal } from "decimal.js";
-import { pool } from "../config/database.js";
-import { AppError } from "../middleware/errorHandler.js";
+import { pool } from "../../../config/database.js";
+import { AppError } from "../../../middleware/errorHandler.js";
 
 interface DepositData {
   userId: string;

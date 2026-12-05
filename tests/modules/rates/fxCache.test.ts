@@ -6,8 +6,8 @@ import {
     beforeEach,
     afterEach
 } from "vitest"
-import { fxCache } from "../../src/utils/fxCache.js"
-import type { FxRate } from "../../src/types/fx.types.js"
+import { fxCache } from "../../../src/modules/rates/utils/fxCache.js"
+import type { FxRate } from "../../../src/modules/rates/types/fx.types.js"
 
 const rates: FxRate[] = [
     {
