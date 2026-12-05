@@ -1,3 +1,4 @@
+
 import { describe, it, expect } from "vitest";
 import { registerSchema, loginSchema } from "../../../src/modules/auth/schemas/auth.schema.js";
 
@@ -32,6 +33,32 @@ describe("Auth Schemas", () => {
 
       expect(result.success).toBe(false);
     });
+
+    it("Debe rechazar una contraseña compuesta únicamente por espacios", () => {
+      const result = registerSchema.safeParse({
+        name: "Mariana",
+        email: "mariana@test.com",
+        password: "        ",
+      });
+
+      expect(result.success).toBe(false);
+    });
+
+    it("Debe aceptar una contraseña válida que contenga espacios", () => {
+      const password = "  Password123  ";
+
+      const result = registerSchema.safeParse({
+        name: "Mariana",
+        email: "mariana@test.com",
+        password,
+      });
+
+      expect(result.success).toBe(true);
+
+      if (result.success) {
+        expect(result.data.password).toBe(password);
+      }
+    });
   });
 
   describe("loginSchema", () => {
@@ -60,6 +87,30 @@ describe("Auth Schemas", () => {
       });
 
       expect(result.success).toBe(false);
+    });
+
+    it("Debe rechazar una contraseña compuesta únicamente por espacios", () => {
+      const result = loginSchema.safeParse({
+        email: "mariana@test.com",
+        password: "        ",
+      });
+
+      expect(result.success).toBe(false);
+    });
+
+    it("Debe aceptar una contraseña válida que contenga espacios", () => {
+      const password = "  Password123  ";
+
+      const result = loginSchema.safeParse({
+        email: "mariana@test.com",
+        password,
+      });
+
+      expect(result.success).toBe(true);
+
+      if (result.success) {
+        expect(result.data.password).toBe(password);
+      }
     });
   });
 });
