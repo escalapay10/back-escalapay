@@ -1,3 +1,4 @@
+
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { pool } from "../../../config/database.js";
@@ -22,7 +23,6 @@ const generateToken = (userId: string): string => {
 };
 
 // Registramos un nuevo usuario en la base de datos.
-
 export const registerUser = async (data: RegisterDTO) => {
   const client = await pool.connect();
 
@@ -62,11 +62,12 @@ export const registerUser = async (data: RegisterDTO) => {
       [user.id]
     );
 
+    // Generamos el token antes de confirmar la transacción.
+    // Si falla, el registro podrá revertirse.
+    const token = generateToken(user.id);
+
     // Confirmamos la creación del usuario, wallet y balances.
     await client.query("COMMIT");
-
-    // Generamos el token de autenticación.
-    const token = generateToken(user.id);
 
     return { user, token };
   } catch (error) {
@@ -118,6 +119,7 @@ export const loginUser = async (data: LoginDTO) => {
 
   return { user, token };
 };
+
 // Consultamos los datos públicos del usuario autenticado.
 export const getCurrentUser = async (userId: string) => {
   const result = await pool.query(
