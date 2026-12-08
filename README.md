@@ -15,6 +15,7 @@ Backend de EscalaPay, una plataforma orientada a la gestión de pagos y operacio
 - JWT para autenticación.
 - bcrypt para el manejo seguro de contraseñas.
 - decimal.js para cálculos monetarios y redondeo decimal.
+- AWS SDK para envío de correos mediante Amazon SES v2.
 
 ## 📁 Estructura del proyecto
 
@@ -36,6 +37,14 @@ src/
 │   │   ├── routes/            # Rutas de autenticación
 │   │   ├── schemas/            # Validaciones de autenticación
 │   │   └── services/           # Lógica de autenticación
+│   ├── email/
+│   │   ├── client/            # Envío mediante Amazon SES
+│   │   ├── config/            # Región y remitente
+│   │   ├── errors/            # Error interno de envío
+│   │   ├── schemas/           # Validación de datos según la operación
+│   │   ├── services/          # Función común de confirmación
+│   │   ├── templates/         # Layout HTML y contenido de los correos
+│   │   └── types/             # Tipos inferidos de los esquemas
 │   ├── quotes/
 │   │   ├── controllers/       # Respuestas HTTP y errores del cotizador
 │   │   ├── repositories/      # Guardado de cotizaciones en PostgreSQL
@@ -59,6 +68,7 @@ tests/
 ├── middleware/
 ├── modules/
 │   ├── auth/
+│   ├── email/
 │   ├── quotes/
 │   └── wallet/
 ├── services/
@@ -112,6 +122,11 @@ QUOTE_MIN_USD=5.00
 QUOTE_MIN_EUR=5.00
 QUOTE_MIN_ARS=10000.00
 
+AWS_REGION=eu-north-1
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+SES_FROM_EMAIL=
+
 DATABASE_URL=
 JWT_SECRET=
 ```
@@ -127,6 +142,10 @@ JWT_SECRET=
 | `QUOTE_MIN_USD` | Importe mínimo de origen en USD. El valor predeterminado es `5.00`. |
 | `QUOTE_MIN_EUR` | Importe mínimo de origen en EUR. El valor predeterminado es `5.00`. |
 | `QUOTE_MIN_ARS` | Importe mínimo de origen en ARS. El valor predeterminado es `10000.00`. |
+| `AWS_REGION` | Región donde se configuró SES. Para este proyecto se utiliza `eu-north-1` (Estocolmo). |
+| `AWS_ACCESS_KEY_ID` | Identificador de la clave de acceso del usuario IAM autorizado para enviar correos. |
+| `AWS_SECRET_ACCESS_KEY` | Clave secreta de acceso a AWS. No debe incluirse en el repositorio ni registrarse en logs. |
+| `SES_FROM_EMAIL` | Dirección remitente verificada en SES y autorizada por la política IAM. |
 | `DATABASE_URL` | Cadena de conexión a PostgreSQL. |
 | `JWT_SECRET` | Clave secreta utilizada para firmar y verificar los JWT. |
 
@@ -730,6 +749,122 @@ Ejemplo:
 
 La autenticación responde HTTP 401 cuando el token falta, es inválido o venció, con el formato del middleware compartido. Los errores inesperados, incluidos los de persistencia, se derivan al middleware general.
 
+## ✉️ Confirmaciones por correo
+
+El módulo Email prepara confirmaciones para **BUY, DEPOSIT y WITHDRAWAL** y las envía mediante Amazon SES v2. Utiliza una única función interna, `sendOperationConfirmation()`, que valida los datos y selecciona la plantilla correspondiente.
+
+No expone un endpoint público de envío. No calcula tasas o comisiones, no consulta saldos y no ejecuta operaciones financieras.
+
+### Configuración de Amazon SES
+
+1. Configurar SES en la región indicada por `AWS_REGION`.
+2. Verificar la dirección utilizada en `SES_FROM_EMAIL`.
+3. Configurar las credenciales del usuario IAM con permiso `ses:SendEmail`, restringido al remitente autorizado.
+4. Cargar las variables en el entorno local o en Railway. El cliente oficial de AWS obtiene las credenciales del entorno.
+
+Las identidades verificadas y el acceso de sandbox o producción pertenecen a cada región. Mientras SES esté en **sandbox**, los destinatarios también deben estar verificados, salvo los destinos del simulador de SES. Para enviar a usuarios con direcciones no verificadas se debe obtener acceso de producción en esa región.
+
+### Función de integración
+
+```typescript
+import { sendOperationConfirmation } from "./modules/email/services/email.service.js"
+```
+
+La ruta del import se adapta a la ubicación del módulo consumidor. La función recibe un objeto, valida su estructura con Zod y devuelve `Promise<boolean>`:
+
+| Resultado | Significado |
+|---|---|
+| `true` | SES aceptó el mensaje y devolvió un identificador. No garantiza entrega en la bandeja de entrada. |
+| `false` | Los datos eran inválidos o no se pudo confirmar el envío. El servicio registra el problema sin propagarlo al consumidor. |
+
+El destinatario y el nombre deben obtenerse del usuario registrado. Los importes, monedas y fechas deben provenir de la operación confirmada, no de datos arbitrarios reenviados por el Frontend.
+
+### Datos comunes
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `type` | string | Tipo de operación: `BUY`, `DEPOSIT` o `WITHDRAWAL`. No se admite `EXCHANGE`. |
+| `to` | string | Dirección del destinatario. |
+| `userName` | string | Nombre del usuario. |
+| `transactionId` | string | Identificador de la operación registrada. |
+| `completedAt` | string ISO | Fecha de confirmación de la operación, con zona horaria. Si se obtiene como Date, convertirla mediante `.toISOString()`. |
+
+Los importes se reciben como strings con punto decimal y exactamente dos decimales. Las monedas admitidas son USD, EUR y ARS.
+
+### Comprobante de compra de divisas
+
+Para `BUY`, se utilizan las condiciones de la cotización que efectivamente se consumió:
+
+```typescript
+await sendOperationConfirmation({
+    type: "BUY",
+    to: "usuario@example.com",
+    userName: "Usuario de prueba",
+    transactionId: "550e8400-e29b-41d4-a716-446655440001",
+    completedAt: "2026-12-05T16:30:00.000Z",
+    quoteId: "550e8400-e29b-41d4-a716-446655440000",
+    sourceCurrency: "USD",
+    targetCurrency: "EUR",
+    sourceAmount: "100.00",
+    feePercentage: 1,
+    feeAmount: "1.00",
+    amountToConvert: "99.00",
+    exchangeRate: 0.92,
+    targetAmount: "91.08",
+    provider: "frankfurter"
+})
+```
+
+Los valores son ilustrativos. Además de los campos comunes, la compra requiere:
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `quoteId` | string UUID | Cotización utilizada para ejecutar la compra. |
+| `sourceCurrency` / `targetCurrency` | string | Moneda utilizada para pagar y moneda comprada. |
+| `sourceAmount` | string | Total descontado, incluida la comisión. |
+| `feePercentage` | number | Porcentaje aplicado; `1` significa 1 %. |
+| `feeAmount` | string | Comisión incluida, expresada en la moneda de origen. |
+| `amountToConvert` | string | Importe de origen que se convirtió después de descontar la comisión. |
+| `exchangeRate` | number | Tasa guardada y utilizada en la compra. |
+| `targetAmount` | string | Importe acreditado en la moneda comprada. |
+| `provider` | string | `frankfurter` o `exchange-rate-api`. |
+
+El módulo genera el comprobante con esos valores: no consulta nuevamente FX ni recalcula los importes. La fecha de confirmación corresponde a la operación, no al vencimiento de la cotización.
+
+### Confirmaciones de depósito y retiro
+
+Para `DEPOSIT` y `WITHDRAWAL` se utiliza una moneda y un importe:
+
+```typescript
+await sendOperationConfirmation({
+    type: "WITHDRAWAL",
+    to: "usuario@example.com",
+    userName: "Usuario de prueba",
+    transactionId: "550e8400-e29b-41d4-a716-446655440002",
+    completedAt: "2026-12-05T16:30:00.000Z",
+    currency: "USD",
+    amount: "100.00"
+})
+```
+
+Para un depósito, utilizar `type: "DEPOSIT"` con la misma estructura. `amount` representa el importe efectivamente acreditado en un depósito o descontado en un retiro. La plantilla adapta el asunto, el título y la descripción del importe.
+
+### Presentación y envío
+
+- Layout HTML compartido con la identidad visual de Escala Pay y una versión alternativa de texto.
+- Plantilla de compra con detalle de pago, comisión, conversión, tasa, proveedor e identificadores.
+- Plantilla de depósito y retiro con el importe y los datos de la operación.
+- Escape de los valores variables incluidos en HTML.
+- Envío UTF-8 mediante el cliente oficial `@aws-sdk/client-sesv2`.
+- Un intento por envío (`maxAttempts: 1`), sin reintentos automáticos para evitar duplicaciones por fallos ambiguos de comunicación.
+- `EmailSendError` conserva la causa original del fallo y utiliza el código interno `EMAIL_SEND_FAILED`. El servicio devuelve false y registra metadatos, sin incluir el destinatario ni el contenido del correo.
+
+### Integración con operaciones
+
+Backend 1 debe invocar la función **después del COMMIT exitoso**, fuera de la transacción que modifica saldos. Un fallo del correo no debe deshacer la operación ni convertir su respuesta en un error de negocio.
+
+La función no verifica por sí misma que la operación exista o esté confirmada: esa garantía corresponde al módulo que la invoca. Tampoco deduplica por `transactionId`; al devolver una operación anterior por idempotencia, el consumidor no debe disparar nuevamente la notificación.
+
 ## 📝 Logger
 
 El Logger centralizado genera registros JSON con fecha ISO, nivel, mensaje y contexto adicional. El servicio FX lo utiliza para registrar fallos y el uso del proveedor de respaldo.
@@ -763,6 +898,7 @@ Incluyen:
 - Cotizador: cálculo decimal, redondeo, validación del pedido, mínimos, vigencia, creación con guardado simulado y errores del servicio.
 - Endpoint de Quotes: respuesta autenticada, asociación al usuario del JWT, códigos de error y rechazo de solicitudes sin token, con el servicio simulado.
 - Historial de tasas: límites de fechas, consulta y ordenamiento del proveedor, cálculo del resumen, períodos sin datos y endpoint protegido con JWT, utilizando mocks de las capas externas correspondientes.
+- Correo: envío de texto y HTML con SES simulado, selección de plantilla para BUY, DEPOSIT y WITHDRAWAL, contenido del comprobante, escape de HTML, rechazo de datos incompletos o tipos no admitidos y manejo de fallos sin propagarlos a la operación.
 
 Las consultas externas se simulan y las pruebas de timeout y vencimiento utilizan temporizadores simulados, sin esperar los tiempos reales.
 
@@ -799,6 +935,7 @@ npx tsc --project tests/tsconfig.json --noEmit
 - Consulta de tasas mediante `GET /api/rates`, con validación de parámetros y respuesta acordada para el Frontend.
 - Evolución histórica mediante `GET /api/rates/history`, con puntos ordenados, resumen del período y consultas limitadas al último año.
 - Cotizador mediante `POST /api/quotes`, protegido con JWT, con cálculo decimal, comisión y mínimos configurables, vigencia y repositorio de guardado.
+- Servicio interno de confirmaciones por correo con Amazon SES, validación por operación y plantillas HTML y texto para BUY, DEPOSIT y WITHDRAWAL.
 - Configuración de PostgreSQL.
 - Sistema de migraciones de base de datos.
 - Creación y persistencia de usuarios.
