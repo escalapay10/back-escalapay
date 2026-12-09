@@ -1,15 +1,22 @@
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Request, Response, NextFunction } from "express";
 
-// Creamos un mock para el servicio de compras.
-const { mockCreateBuy } = vi.hoisted(() => ({
+const { mockCreateBuy, mockNotifyUserOperation } = vi.hoisted(() => ({
   mockCreateBuy: vi.fn(),
+  mockNotifyUserOperation: vi.fn(),
 }));
 
-// Simulamos el servicio de compras.
 vi.mock("../../../src/modules/wallet/services/buy.service.js", () => ({
   createBuy: mockCreateBuy,
 }));
+
+vi.mock(
+  "../../../src/modules/email/services/operation-notification.service.js",
+  () => ({
+    notifyUserOperation: mockNotifyUserOperation,
+  })
+);
 
 import { buy } from "../../../src/modules/wallet/controllers/buy.controller.js";
 
@@ -18,7 +25,6 @@ describe("Buy Controller", () => {
   let res: Response;
   let next: NextFunction;
 
-  // Respuesta ilustrativa de una compra nueva.
   const buyResult = {
     transactionId: "transaction-123",
     type: "BUY",
@@ -42,51 +48,65 @@ describe("Buy Controller", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    // Simulamos una solicitud autenticada.
     req = {
       userId: "user-123",
       body: {},
     } as Request & { userId: string };
 
-    // Simulamos la respuesta de Express.
     res = {
       status: vi.fn().mockReturnThis(),
       json: vi.fn().mockReturnThis(),
     } as unknown as Response;
 
     next = vi.fn();
+
+    mockNotifyUserOperation.mockResolvedValue(true);
   });
 
-  // 1. Una compra nueva responde HTTP 201.
-  it("responde 201 con la compra registrada", async () => {
+  it("responde 201 con la compra registrada y solicita el envío del correo", async () => {
     req.body = { ...validBody };
-
     mockCreateBuy.mockResolvedValue(buyResult);
 
     await buy(req, res, next);
 
-    // El usuario se obtiene exclusivamente del token.
     expect(mockCreateBuy).toHaveBeenCalledWith({
       userId: "user-123",
       ...validBody,
     });
 
+    expect(mockNotifyUserOperation).toHaveBeenCalledWith("user-123", {
+      type: "BUY",
+      transactionId: "transaction-123",
+      quoteId: validBody.quoteId,
+      sourceCurrency: "USD",
+      sourceAmount: "100.00",
+      targetCurrency: "EUR",
+      targetAmount: "91.00",
+      feeAmount: "1.00",
+      exchangeRate: Number("0.919191"),
+      completedAt: buyResult.createdAt,
+    });
+
     expect(res.status).toHaveBeenCalledWith(201);
 
-    // El indicador de repetición no forma parte de la respuesta.
     const { replayed: _replayed, ...payload } = buyResult;
     expect(res.json).toHaveBeenCalledWith(payload);
   });
 
-  // 2. Una compra repetida responde HTTP 200 con la original.
-  it("responde 200 cuando la compra es una repetición", async () => {
+  it("responde 200 y no vuelve a enviar el correo cuando la compra es repetida", async () => {
     req.body = { ...validBody };
 
-    mockCreateBuy.mockResolvedValue({ ...buyResult, replayed: true });
+    mockCreateBuy.mockResolvedValue({
+      ...buyResult,
+      replayed: true,
+    });
 
     await buy(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(200);
+
+    expect(mockNotifyUserOperation).not.toHaveBeenCalled();
+
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
         transactionId: "transaction-123",
@@ -95,7 +115,19 @@ describe("Buy Controller", () => {
     );
   });
 
-  // 3. Rechaza datos inválidos sin llamar al servicio.
+  it("mantiene la compra exitosa aunque falle el envío del correo", async () => {
+    req.body = { ...validBody };
+
+    mockCreateBuy.mockResolvedValue(buyResult);
+    mockNotifyUserOperation.mockResolvedValue(false);
+
+    await buy(req, res, next);
+
+    expect(mockNotifyUserOperation).toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["quoteId inválido", { ...validBody, quoteId: "no-uuid" }],
     ["type distinto de BUY", { ...validBody, type: "SELL" }],
@@ -114,12 +146,11 @@ describe("Buy Controller", () => {
       })
     );
 
-    // El servicio nunca debe recibir datos inválidos.
     expect(mockCreateBuy).not.toHaveBeenCalled();
+    expect(mockNotifyUserOperation).not.toHaveBeenCalled();
   });
 
-  // 4. Envía los errores del servicio al manejador global.
-  it("envía los errores al middleware", async () => {
+  it("envía los errores del servicio de compras al middleware", async () => {
     req.body = { ...validBody };
 
     const error = new Error("Quote not found");
@@ -129,5 +160,6 @@ describe("Buy Controller", () => {
 
     expect(next).toHaveBeenCalledWith(error);
     expect(res.status).not.toHaveBeenCalled();
+    expect(mockNotifyUserOperation).not.toHaveBeenCalled();
   });
 });

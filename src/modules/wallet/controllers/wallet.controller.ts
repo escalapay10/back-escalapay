@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import { getBalancesByUserId } from "../services/wallet.service.js";
 import { createDeposit } from "../services/deposit.service.js";
 import { depositRequestSchema } from "../schemas/deposit.schema.js";
+import { notifyUserOperation } from "../../email/services/operation-notification.service.js";
 
 // Consulta los saldos de las monedas de la billetera del usuario.
 export const getBalances = async (
@@ -27,6 +28,7 @@ export const getBalances = async (
   }
 };
 
+// Registra un depósito y envía su confirmación por correo.
 export const deposit = async (
   req: Request,
   res: Response,
@@ -41,7 +43,6 @@ export const deposit = async (
     // Validamos la estructura y los tipos con Zod.
     const validation = depositRequestSchema.safeParse(input);
 
-    // Si los datos no cumplen el esquema, respondemos con error 400.
     if (!validation.success) {
       return res.status(400).json({
         status: "error",
@@ -54,12 +55,25 @@ export const deposit = async (
       });
     }
 
-    // Solo enviamos al servicio los datos que ya fueron validados.
+    // Ejecutamos el depósito con los datos validados.
     const result = await createDeposit({
       userId,
       ...validation.data,
     });
 
+    // Enviamos el correo únicamente para depósitos nuevos.
+    // El servicio de depósito ya confirmó la operación mediante COMMIT.
+    if (!result.replayed) {
+      await notifyUserOperation(userId, {
+        type: "DEPOSIT",
+        transactionId: result.transaction.id,
+        currency: result.transaction.target_currency,
+        amount: result.transaction.target_amount,
+        completedAt: result.transaction.created_at,
+      });
+    }
+
+    // Depósito nuevo: 201. Depósito repetido: 200.
     return res.status(result.replayed ? 200 : 201).json(result);
   } catch (error) {
     next(error);

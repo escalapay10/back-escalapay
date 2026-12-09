@@ -1,8 +1,11 @@
+
 import type { Request, Response, NextFunction } from "express";
 import { createBuy } from "../services/buy.service.js";
 import { buyRequestSchema } from "../schemas/buy.schema.js";
+import { notifyUserOperation } from "../../email/services/operation-notification.service.js";
 
-// Controlador encargado de ejecutar compras de divisas con una cotización previa.
+// Controlador encargado de ejecutar compras de divisas
+// y enviar su confirmación por correo.
 export const buy = async (
   req: Request,
   res: Response,
@@ -15,10 +18,9 @@ export const buy = async (
     // Recibimos los datos como desconocidos porque vienen del cliente.
     const input: unknown = req.body;
 
-    // Validamos la estructura: quoteId, type BUY e idempotencyKey.
+    // Validamos la estructura de la solicitud.
     const validation = buyRequestSchema.safeParse(input);
 
-    // Si los datos no cumplen el esquema, respondemos con error 400.
     if (!validation.success) {
       return res.status(400).json({
         status: "error",
@@ -31,14 +33,34 @@ export const buy = async (
       });
     }
 
-    // Solo enviamos al servicio los datos que ya fueron validados.
-    const { replayed, ...result } = await createBuy({
+    // Ejecutamos la compra con los datos validados.
+    const result = await createBuy({
       userId,
       ...validation.data,
     });
 
-    // Una compra nueva responde 201 y una repetida devuelve la original con 200.
-    return res.status(replayed ? 200 : 201).json(result);
+    // Enviamos el correo únicamente cuando la compra es nueva.
+    // La operación ya fue confirmada por el servicio mediante COMMIT.
+    if (!result.replayed) {
+      await notifyUserOperation(userId, {
+        type: "BUY",
+        transactionId: result.transactionId,
+        quoteId: validation.data.quoteId,
+        sourceCurrency: result.sourceCurrency,
+        sourceAmount: result.sourceAmount,
+        targetCurrency: result.targetCurrency,
+        targetAmount: result.targetAmount,
+        feeAmount: result.feeAmount,
+        exchangeRate: Number(result.exchangeRate),
+        completedAt: result.createdAt,
+      });
+    }
+
+    // No exponemos el indicador interno de idempotencia.
+    const { replayed, ...response } = result;
+
+    // Compra nueva: 201. Compra repetida: 200.
+    return res.status(replayed ? 200 : 201).json(response);
   } catch (error) {
     // Enviamos cualquier error al manejador global.
     next(error);
