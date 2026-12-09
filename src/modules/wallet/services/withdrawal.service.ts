@@ -148,6 +148,7 @@ export const createWithdrawal = async ({
         totalDebited: new Decimal(existing.source_amount).toFixed(2),
         status: existing.status,
         createdAt: existing.created_at,
+        replayed: true,
       };
     }
 
