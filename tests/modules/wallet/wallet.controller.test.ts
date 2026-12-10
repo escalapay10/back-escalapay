@@ -2,21 +2,30 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Request, Response, NextFunction } from "express";
 
-// Creamos mocks para los servicios del módulo Wallet.
-const { mockGetBalancesByUserId, mockCreateDeposit } = vi.hoisted(() => ({
+const {
+  mockGetBalancesByUserId,
+  mockCreateDeposit,
+  mockNotifyUserOperation,
+} = vi.hoisted(() => ({
   mockGetBalancesByUserId: vi.fn(),
   mockCreateDeposit: vi.fn(),
+  mockNotifyUserOperation: vi.fn(),
 }));
 
-// Simulamos el servicio de consulta de saldos.
 vi.mock("../../../src/modules/wallet/services/wallet.service.js", () => ({
   getBalancesByUserId: mockGetBalancesByUserId,
 }));
 
-// Simulamos el servicio de depósitos.
 vi.mock("../../../src/modules/wallet/services/deposit.service.js", () => ({
   createDeposit: mockCreateDeposit,
 }));
+
+vi.mock(
+  "../../../src/modules/email/services/operation-notification.service.js",
+  () => ({
+    notifyUserOperation: mockNotifyUserOperation,
+  })
+);
 
 import {
   getBalances,
@@ -31,22 +40,22 @@ describe("Wallet Controller", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    // Simulamos una solicitud autenticada.
     req = {
       userId: "user-123",
       body: {},
     } as Request & { userId: string };
 
-    // Simulamos la respuesta de Express.
     res = {
       status: vi.fn().mockReturnThis(),
       json: vi.fn().mockReturnThis(),
     } as unknown as Response;
 
     next = vi.fn();
+
+    mockNotifyUserOperation.mockResolvedValue(true);
   });
 
-  // PRUEBAS EXISTENTES: CONSULTA DE SALDOS.
+  // CONSULTA DE SALDOS
 
   it("Debe devolver los balances del usuario correctamente", async () => {
     const walletData = {
@@ -78,7 +87,7 @@ describe("Wallet Controller", () => {
     });
   });
 
-  it("Debe enviar los errores al middleware", async () => {
+  it("Debe enviar los errores de consulta al middleware", async () => {
     const error = new Error("Error de base de datos");
 
     mockGetBalancesByUserId.mockRejectedValue(error);
@@ -88,15 +97,16 @@ describe("Wallet Controller", () => {
     expect(next).toHaveBeenCalledWith(error);
   });
 
-  // NUEVAS PRUEBAS: REGISTRO DE DEPÓSITOS.
+  // REGISTRO DE DEPÓSITOS
 
-  it("Debe registrar un depósito correctamente", async () => {
-    // Datos válidos enviados por el frontend.
+  it("Debe registrar un depósito y solicitar el envío del correo", async () => {
     req.body = {
       currency: "USD",
       amount: "100.00",
       idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
     };
+
+    const createdAt = new Date("2026-12-09T12:00:00Z");
 
     const depositResult = {
       transaction: {
@@ -105,6 +115,7 @@ describe("Wallet Controller", () => {
         status: "COMPLETED",
         target_currency: "USD",
         target_amount: "100.00",
+        created_at: createdAt,
       },
       balance: "100.00",
       replayed: false,
@@ -114,7 +125,6 @@ describe("Wallet Controller", () => {
 
     await deposit(req, res, next);
 
-    // Comprueba que el controlador envíe los datos validados al servicio.
     expect(mockCreateDeposit).toHaveBeenCalledWith({
       userId: "user-123",
       currency: "USD",
@@ -122,12 +132,19 @@ describe("Wallet Controller", () => {
       idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
     });
 
-    // Un depósito nuevo debe responder HTTP 201.
+    expect(mockNotifyUserOperation).toHaveBeenCalledWith("user-123", {
+      type: "DEPOSIT",
+      transactionId: "transaction-123",
+      currency: "USD",
+      amount: "100.00",
+      completedAt: createdAt,
+    });
+
     expect(res.status).toHaveBeenCalledWith(201);
     expect(res.json).toHaveBeenCalledWith(depositResult);
   });
 
-  it("Debe responder 200 cuando el depósito es una repetición", async () => {
+  it("Debe responder 200 y no reenviar el correo si el depósito es repetido", async () => {
     req.body = {
       currency: "USD",
       amount: "100.00",
@@ -143,9 +160,38 @@ describe("Wallet Controller", () => {
 
     await deposit(req, res, next);
 
-    // Una solicitud repetida devuelve la transacción anterior.
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(depositResult);
+    expect(mockNotifyUserOperation).not.toHaveBeenCalled();
+  });
+
+  it("Debe mantener el depósito exitoso aunque falle el envío del correo", async () => {
+    req.body = {
+      currency: "USD",
+      amount: "100.00",
+      idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
+    };
+
+    mockCreateDeposit.mockResolvedValue({
+      transaction: {
+        id: "transaction-123",
+        type: "DEPOSIT",
+        status: "COMPLETED",
+        target_currency: "USD",
+        target_amount: "100.00",
+        created_at: new Date("2026-12-09T12:00:00Z"),
+      },
+      balance: "100.00",
+      replayed: false,
+    });
+
+    mockNotifyUserOperation.mockResolvedValue(false);
+
+    await deposit(req, res, next);
+
+    expect(mockNotifyUserOperation).toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(next).not.toHaveBeenCalled();
   });
 
   it("Debe rechazar los datos inválidos antes de llamar al servicio", async () => {
@@ -157,7 +203,6 @@ describe("Wallet Controller", () => {
 
     await deposit(req, res, next);
 
-    // Los datos incorrectos deben generar HTTP 400.
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -166,11 +211,11 @@ describe("Wallet Controller", () => {
       })
     );
 
-    // El servicio nunca debe recibir datos inválidos.
     expect(mockCreateDeposit).not.toHaveBeenCalled();
+    expect(mockNotifyUserOperation).not.toHaveBeenCalled();
   });
 
-  it("Debe enviar los errores del servicio al middleware", async () => {
+  it("Debe enviar los errores del servicio de depósitos al middleware", async () => {
     req.body = {
       currency: "USD",
       amount: "100.00",
@@ -184,5 +229,6 @@ describe("Wallet Controller", () => {
     await deposit(req, res, next);
 
     expect(next).toHaveBeenCalledWith(error);
+    expect(mockNotifyUserOperation).not.toHaveBeenCalled();
   });
 });
