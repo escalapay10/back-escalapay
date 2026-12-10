@@ -1,3 +1,4 @@
+
 import type { Request, Response, NextFunction } from "express";
 import { getTransactionHistory } from "../services/transaction-history.service.js";
 import { transactionHistorySchema } from "../schemas/transaction-history.schema.js";
@@ -11,7 +12,6 @@ export const getTransactionHistoryController = async (
   try {
     const userId = (req as Request & { userId: string }).userId;
 
-    // Validamos los filtros recibidos.
     const validation = transactionHistorySchema.safeParse(req.query);
 
     if (!validation.success) {

@@ -56,11 +56,14 @@ describe("Transaction History Service", () => {
       expect.objectContaining({
         id: "transaction-123",
         type: "BUY",
+        status: "COMPLETED",
         sourceCurrency: "USD",
         targetCurrency: "EUR",
         sourceAmount: "100.00",
         targetAmount: "91.00",
-        exchangeRate: "0.919191",
+        feeAmount: "1.00",
+        exchangeRate: 0.919191,
+        provider: "frankfurter",
       })
     );
 
@@ -96,8 +99,8 @@ describe("Transaction History Service", () => {
       ...filters,
       type: "BUY",
       currency: "USD",
-      fromDate: "2026-12-01",
-      toDate: "2026-12-09",
+      from: "2026-12-01",
+      to: "2026-12-09",
     });
 
     expect(pool.query).toHaveBeenNthCalledWith(
@@ -111,6 +114,29 @@ describe("Transaction History Service", () => {
         "2026-12-09",
       ]
     );
+  });
+
+  it("interpreta las fechas de búsqueda en UTC e incluye el día final completo", async () => {
+    vi.mocked(pool.query)
+      .mockResolvedValueOnce({
+        rows: [{ total: "0" }],
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [],
+      } as never);
+
+    await getTransactionHistory({
+      ...filters,
+      from: "2026-12-01",
+      to: "2026-12-09",
+    });
+
+    const query = String(
+  vi.mocked(pool.query).mock.calls[0]?.[0] ?? ""
+);
+
+    expect(query).toContain("AT TIME ZONE 'UTC'");
+    expect(query).toContain("($5::date + 1)");
   });
 
   it("calcula correctamente la paginación", async () => {

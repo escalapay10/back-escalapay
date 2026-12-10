@@ -1,3 +1,4 @@
+
 import { pool } from "../../../config/database.js";
 import type { TransactionHistoryFilters } from "../schemas/transaction-history.schema.js";
 
@@ -9,21 +10,19 @@ export const getTransactionHistory = async ({
   userId,
   type,
   currency,
-  fromDate,
-  toDate,
+  from,
+  to,
   page,
   limit,
 }: TransactionHistoryData) => {
-  // Calculamos desde qué registro comenzar.
   const offset = (page - 1) * limit;
 
-  // Filtros comunes para la consulta y el conteo.
   const filters = [
     userId,
     type ?? null,
     currency ?? null,
-    fromDate ?? null,
-    toDate ?? null,
+    from ?? null,
+    to ?? null,
   ];
 
   const whereClause = `
@@ -34,14 +33,16 @@ export const getTransactionHistory = async ({
         OR t.source_currency = $3
         OR t.target_currency = $3
       )
-      AND ($4::date IS NULL OR t.created_at >= $4::date)
+      AND (
+        $4::date IS NULL
+        OR t.created_at >= ($4::date::timestamp AT TIME ZONE 'UTC')
+      )
       AND (
         $5::date IS NULL
-        OR t.created_at < ($5::date + INTERVAL '1 day')
+        OR t.created_at < (($5::date + 1)::timestamp AT TIME ZONE 'UTC')
       )
   `;
 
-  // Consultamos el total de movimientos del usuario.
   const countResult = await pool.query(
     `
       SELECT COUNT(*) AS total
@@ -54,7 +55,6 @@ export const getTransactionHistory = async ({
 
   const total = Number(countResult.rows[0].total);
 
-  // Recuperamos los movimientos y su cotización cuando existe.
   const transactionsResult = await pool.query(
     `
       SELECT
@@ -90,8 +90,12 @@ export const getTransactionHistory = async ({
       targetCurrency: transaction.target_currency,
       targetAmount: transaction.target_amount,
       feeAmount: transaction.fee_amount,
-      exchangeRate: transaction.exchange_rate,
-      provider: transaction.provider,
+      exchangeRate:
+        transaction.exchange_rate === null ||
+        transaction.exchange_rate === undefined
+          ? null
+          : Number(transaction.exchange_rate),
+      provider: transaction.provider ?? null,
     })),
     page,
     limit,

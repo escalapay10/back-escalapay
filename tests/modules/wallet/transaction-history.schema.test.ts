@@ -32,8 +32,8 @@ describe("Transaction History Schema", () => {
 
   it("acepta filtros por fechas", () => {
     const result = transactionHistorySchema.safeParse({
-      fromDate: "2026-12-01",
-      toDate: "2026-12-09",
+      from: "2026-12-01",
+      to: "2026-12-09",
     });
 
     expect(result.success).toBe(true);
@@ -57,7 +57,15 @@ describe("Transaction History Schema", () => {
 
   it("rechaza una fecha con formato incorrecto", () => {
     const result = transactionHistorySchema.safeParse({
-      fromDate: "09/12/2026",
+      from: "09/12/2026",
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it("rechaza una fecha inexistente", () => {
+    const result = transactionHistorySchema.safeParse({
+      from: "2026-02-30",
     });
 
     expect(result.success).toBe(false);
@@ -65,8 +73,8 @@ describe("Transaction History Schema", () => {
 
   it("rechaza una fecha inicial posterior a la final", () => {
     const result = transactionHistorySchema.safeParse({
-      fromDate: "2026-12-20",
-      toDate: "2026-12-01",
+      from: "2026-12-20",
+      to: "2026-12-01",
     });
 
     expect(result.success).toBe(false);
