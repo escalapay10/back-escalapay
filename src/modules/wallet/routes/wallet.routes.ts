@@ -7,7 +7,7 @@ import { withdrawal } from "../controllers/withdrawal.controller.js";
 const router = Router();
 
 // Consultar los saldos de la billetera.
-router.get("/balances", authenticateToken, getBalances);
+router.get("/wallet/balances", authenticateToken, getBalances);
 
 // Realizar depósitos.
 router.post("/deposits", authenticateToken, deposit);
