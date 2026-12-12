@@ -30,7 +30,7 @@ export async function getGeminiReply(
             systemInstruction: {
                 parts: [
                     {
-                        text: buildChatSystemPrompt()
+                        text: buildChatSystemPrompt(options.context)
                     }
                 ]
             },

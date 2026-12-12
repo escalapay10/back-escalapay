@@ -26,7 +26,7 @@ export async function getOpenRouterReply(
             messages: [
                 {
                     role: "system",
-                    content: buildChatSystemPrompt()
+                    content: buildChatSystemPrompt(options.context)
                 },
                 {
                     role: "user",
