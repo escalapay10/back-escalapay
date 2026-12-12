@@ -9,7 +9,7 @@ import transactionRoutes from "./modules/wallet/routes/transaction.routes.js";
 
 const app = express();
 
-// Configuración de CORS para frontend local y despliegues Vercel
+// Configuración de CORS para frontend local y despliegues Vercel.
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -20,7 +20,8 @@ app.use(
 
       const isLocal = origin === "http://localhost:5173";
 
-      const isProduction = origin === "https://frontend-escalapay.vercel.app";
+      const isProduction =
+        origin === "https://frontend-escalapay.vercel.app";
 
       if (isLocal || isProduction) {
         return callback(null, true);
@@ -35,6 +36,7 @@ app.use(
 
 app.use(express.json());
 
+// Verificación del estado de la API.
 app.get("/health", (_req, res) => {
   res.status(200).json({
     status: "ok",
@@ -42,12 +44,22 @@ app.get("/health", (_req, res) => {
   });
 });
 
+// Rutas de autenticación.
 app.use("/api/auth", authRoutes);
-app.use("/api/wallet", walletRoutes);
+
+// Rutas de billetera, depósitos y retiros.
+app.use("/api", walletRoutes);
+
+// Rutas de tasas de cambio.
 app.use("/api/rates", ratesRoutes);
+
+// Rutas de cotizaciones.
 app.use("/api/quotes", quoteRoutes);
+
+// Rutas de transacciones y movimientos.
 app.use("/api/transactions", transactionRoutes);
 
+// Middleware global de errores.
 app.use(errorHandler);
 
 export default app;
