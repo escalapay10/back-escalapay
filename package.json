@@ -28,6 +28,7 @@
   },
   "homepage": "https://github.com/escalapay10/back-escalapay#readme",
   "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1187.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "decimal.js": "^10.6.0",
