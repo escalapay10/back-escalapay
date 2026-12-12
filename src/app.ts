@@ -6,6 +6,7 @@ import walletRoutes from "./modules/wallet/routes/wallet.routes.js";
 import ratesRoutes from "./modules/rates/routes/rates.routes.js";
 import quoteRoutes from "./modules/quotes/routes/quote.routes.js";
 import transactionRoutes from "./modules/wallet/routes/transaction.routes.js";
+import chatRoutes from "./modules/chat/routes/chat.routes.js";
 
 const app = express();
 
@@ -47,6 +48,7 @@ app.use("/api/wallet", walletRoutes);
 app.use("/api/rates", ratesRoutes);
 app.use("/api/quotes", quoteRoutes);
 app.use("/api/transactions", transactionRoutes);
+app.use("/api/chat", chatRoutes);
 
 app.use(errorHandler);
 

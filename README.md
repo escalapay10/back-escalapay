@@ -2,6 +2,28 @@
 
 Backend de EscalaPay, una plataforma orientada a la gestión de pagos y operaciones financieras. Este repositorio contiene la aplicación Express, la autenticación de usuarios, la gestión inicial de wallets y balances, los servicios de consulta de tipos de cambio y el cotizador de cambios de moneda, con validación de datos, proveedores externos, fallback y caché en memoria.
 
+## 📑 Índice
+
+- [Tecnologías](#tecnologias)
+- [Estructura del proyecto](#estructura-del-proyecto)
+- [Requisitos previos](#requisitos-previos)
+- [Instalación](#instalacion)
+- [Variables de entorno](#variables-de-entorno)
+- [Ejecución](#ejecucion)
+- [Base de datos y migraciones](#base-de-datos-y-migraciones)
+- [Módulo de autenticación](#modulo-de-autenticacion)
+- [Módulo Wallet](#modulo-wallet)
+- [Servicio de tipos de cambio](#servicio-de-tipos-de-cambio)
+- [Historial de tasas para el gráfico](#historial-de-tasas)
+- [Cotizador de cambios de moneda](#cotizador)
+- [Confirmaciones por correo](#confirmaciones-por-correo)
+- [Chatbot](#chatbot)
+- [Logger](#logger)
+- [Testing](#testing)
+- [Estado del proyecto](#estado-del-proyecto)
+
+<a id="tecnologias"></a>
+
 ## 🛠️ Tecnologías
 
 - Node.js
@@ -16,6 +38,8 @@ Backend de EscalaPay, una plataforma orientada a la gestión de pagos y operacio
 - bcrypt para el manejo seguro de contraseñas.
 - decimal.js para cálculos monetarios y redondeo decimal.
 - AWS SDK para envío de correos mediante Amazon SES v2.
+
+<a id="estructura-del-proyecto"></a>
 
 ## 📁 Estructura del proyecto
 
@@ -37,6 +61,7 @@ src/
 │   │   ├── routes/            # Rutas de autenticación
 │   │   ├── schemas/            # Validaciones de autenticación
 │   │   └── services/           # Lógica de autenticación
+│   ├── chat/                  # Asistente: FAQ, Gemini, OpenRouter y límite por usuario
 │   ├── email/
 │   │   ├── client/            # Envío mediante Amazon SES
 │   │   ├── config/            # Región y remitente
@@ -68,6 +93,7 @@ tests/
 ├── middleware/
 ├── modules/
 │   ├── auth/
+│   ├── chat/
 │   ├── email/
 │   ├── quotes/
 │   └── wallet/
@@ -77,6 +103,8 @@ tests/
 └── tsconfig.json
 ```
 
+<a id="requisitos-previos"></a>
+
 ## 📋 Requisitos previos
 
 Antes de ejecutar el proyecto, es necesario tener instalado:
@@ -85,6 +113,8 @@ Antes de ejecutar el proyecto, es necesario tener instalado:
 - npm
 - Git
 - PostgreSQL
+
+<a id="instalacion"></a>
 
 ## 📦 Instalación
 
@@ -105,6 +135,8 @@ Instalar las dependencias:
 ```bash
 npm install
 ```
+
+<a id="variables-de-entorno"></a>
 
 ## ⚙️ Variables de entorno
 
@@ -127,6 +159,11 @@ AWS_ACCESS_KEY_ID=
 AWS_SECRET_ACCESS_KEY=
 SES_FROM_EMAIL=
 
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.5-flash-lite
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=nvidia/nemotron-3.5-lightning:free
+
 DATABASE_URL=
 JWT_SECRET=
 ```
@@ -146,6 +183,10 @@ JWT_SECRET=
 | `AWS_ACCESS_KEY_ID` | Identificador de la clave de acceso del usuario IAM autorizado para enviar correos. |
 | `AWS_SECRET_ACCESS_KEY` | Clave secreta de acceso a AWS. No debe incluirse en el repositorio ni registrarse en logs. |
 | `SES_FROM_EMAIL` | Dirección remitente verificada en SES y autorizada por la política IAM. |
+| `GEMINI_API_KEY` | Clave de Gemini, utilizada únicamente en el servidor. |
+| `GEMINI_MODEL` | Modelo de Gemini. Ejemplo: `gemini-3.5-flash-lite`, sin el prefijo `models/`. |
+| `OPENROUTER_API_KEY` | Clave del proveedor de respaldo, utilizada únicamente en el servidor. |
+| `OPENROUTER_MODEL` | Modelo gratuito de OpenRouter; debe terminar en `:free`. Su disponibilidad y cuotas dependen del proveedor. |
 | `DATABASE_URL` | Cadena de conexión a PostgreSQL. |
 | `JWT_SECRET` | Clave secreta utilizada para firmar y verificar los JWT. |
 
@@ -154,6 +195,8 @@ Frankfurter no requiere API key. La clave de ExchangeRate-API se obtiene desde l
 El servidor carga las variables del archivo `.env` mediante dotenv.
 
 No subir archivos `.env` ni credenciales reales al repositorio. `.env.example` documenta la configuración sin incluir secretos.
+
+<a id="ejecucion"></a>
 
 ## 🚀 Ejecución
 
@@ -181,6 +224,8 @@ npm run start
 | `npm run migrate` | Ejecuta las migraciones pendientes de la base de datos. |
 | `npm test` | Ejecuta la suite de tests con Vitest. |
 | `npm run test:watch` | Ejecuta Vitest en modo observación durante el desarrollo. |
+
+<a id="base-de-datos-y-migraciones"></a>
 
 ## 🗄️ Base de datos y migraciones
 
@@ -221,6 +266,8 @@ npm run migrate
 El ejecutor de migraciones identifica los archivos pendientes, los ejecuta y registra su aplicación en la base de datos.
 
 La migración de balances iniciales es idempotente, por lo que no duplica balances existentes.
+
+<a id="modulo-de-autenticacion"></a>
 
 ## 🔐 Módulo de autenticación
 
@@ -323,6 +370,8 @@ Actualmente no se implementa refresh token.
 
 Las contraseñas no se exponen en las respuestas de la API.
 
+<a id="modulo-wallet"></a>
+
 ## 💰 Módulo Wallet
 
 El módulo Wallet permite consultar los balances asociados a la wallet del usuario autenticado.
@@ -396,6 +445,8 @@ Authorization: Bearer <token>
 Los balances iniciales se crean en cero.
 
 Actualmente no se registra una operación financiera DEPOSIT para inicializar los fondos. El módulo implementa la creación y consulta de balances, mientras que el registro de depósitos y las operaciones financieras pertenecen al alcance de los siguientes hitos.
+
+<a id="servicio-de-tipos-de-cambio"></a>
 
 ## 💱 Servicio de tipos de cambio
 
@@ -519,6 +570,8 @@ Los errores conocidos de Rates utilizan el formato `{ message, code }`. Por ejem
 
 Los errores inesperados se derivan al middleware general de errores de la aplicación.
 
+<a id="historial-de-tasas"></a>
+
 ## 📈 Historial de tasas para el gráfico
 
 El historial consulta Frankfurter v2 y devuelve todos los puntos disponibles del par y período solicitados, ordenados por fecha, junto con un resumen de su evolución.
@@ -617,6 +670,8 @@ Esta consulta utiliza únicamente Frankfurter; no tiene fallback histórico con 
 Los errores conocidos utilizan `{ message, code }`. La autenticación puede responder HTTP 401 con el formato del middleware compartido. Los errores inesperados se derivan al manejo general.
 
 Este historial describe la evolución de referencia del proveedor. No es el historial de operaciones del usuario ni el registro persistente de las tasas utilizadas por EscalaPay.
+
+<a id="cotizador"></a>
 
 ## 🧮 Cotizador de cambios de moneda
 
@@ -749,6 +804,8 @@ Ejemplo:
 
 La autenticación responde HTTP 401 cuando el token falta, es inválido o venció, con el formato del middleware compartido. Los errores inesperados, incluidos los de persistencia, se derivan al middleware general.
 
+<a id="confirmaciones-por-correo"></a>
+
 ## ✉️ Confirmaciones por correo
 
 El módulo Email prepara confirmaciones para **BUY, DEPOSIT y WITHDRAWAL** y las envía mediante Amazon SES v2. Utiliza una única función interna, `sendOperationConfirmation()`, que valida los datos y selecciona la plantilla correspondiente.
@@ -865,6 +922,60 @@ Backend 1 debe invocar la función **después del COMMIT exitoso**, fuera de la 
 
 La función no verifica por sí misma que la operación exista o esté confirmada: esa garantía corresponde al módulo que la invoca. Tampoco deduplica por `transactionId`; al devolver una operación anterior por idempotencia, el consumidor no debe disparar nuevamente la notificación.
 
+<a id="chatbot"></a>
+
+## 🤖 Chatbot
+
+Asistente informativo de EscalaPay. Responde primero mediante FAQ locales; si no reconoce la pregunta, utiliza Gemini y luego OpenRouter como respaldo.
+
+```http
+POST /api/chat
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+Solicitud:
+
+```json
+{
+  "message": "¿Qué monedas puedo utilizar?"
+}
+```
+
+Respuesta HTTP 200:
+
+```json
+{
+  "reply": "Las monedas disponibles en la wallet son USD, EUR y ARS.",
+  "provider": "faq"
+}
+```
+
+`provider` puede ser `faq`, `gemini` u `openrouter`. El backend construye siempre este formato; el frontend debe mostrar `reply` como texto.
+
+### Uso y límites
+
+- Solo se admite `message`: string obligatorio, no vacío después de `trim()` y con máximo de **250 según `message.length`**. Un emoji como 😀 cuenta dos. Se rechazan campos adicionales, incluidos roles y `userId`.
+- Máximo **cinco solicitudes en cualquier ventana de 60 segundos por usuario autenticado**, incluidas las respuestas FAQ y los mensajes inválidos. No se envía `Retry-After`.
+- El contador está en memoria: se reinicia con el proceso y cada instancia del backend mantiene el suyo.
+- Las FAQ utilizan la comisión y vigencia actuales del cotizador. No necesitan credenciales de IA para responder preguntas reconocidas.
+- Configurar clave y modelo de cada proveedor en el entorno. Gemini permite un único reintento ante fallos transitorios, con espera de un segundo; OpenRouter realiza un intento. Cada petición dispone de hasta cuatro segundos, limitada también por el presupuesto global de **15 segundos**. El timeout acordado para el frontend es de **20 segundos solo para Chat**.
+- El chat no ejecuta operaciones ni consulta balances o movimientos personales. Las instrucciones de sistema se definen en backend y se envían separadas del mensaje del usuario.
+- Cada petición es independiente: no se guardan conversaciones ni se envía al modelo el historial visual que mantenga el frontend.
+
+### Errores
+
+| HTTP | `code` | Situación |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Body o mensaje inválidos. |
+| 429 | `RATE_LIMIT_EXCEEDED` | Se superaron cinco solicitudes por minuto. |
+| 503 | `CHAT_UNAVAILABLE` | No hay una FAQ adecuada y los proveedores no entregaron una respuesta utilizable dentro del presupuesto. |
+| 500 | `INTERNAL_SERVER_ERROR` | Error inesperado, gestionado por el middleware compartido. |
+
+Los errores conocidos incluyen `message` y `code`. La autenticación utiliza las respuestas 401 del middleware JWT existente. Los timeouts limitan la espera del backend; no garantizan un tiempo exacto de respuesta observado desde el navegador.
+
+<a id="logger"></a>
+
 ## 📝 Logger
 
 El Logger centralizado genera registros JSON con fecha ISO, nivel, mensaje y contexto adicional. El servicio FX lo utiliza para registrar fallos y el uso del proveedor de respaldo.
@@ -877,6 +988,8 @@ El Logger centralizado genera registros JSON con fecha ISO, nivel, mensaje y con
 - Contempla la serialización de errores, valores BigInt y referencias circulares o repetidas.
 
 La sanitización es una protección adicional: no se deben registrar credenciales, datos bancarios, información completa de tarjetas ni respuestas externas completas. No detecta cualquier secreto incluido en un texto arbitrario.
+
+<a id="testing"></a>
 
 ## 🧪 Testing
 
@@ -899,6 +1012,7 @@ Incluyen:
 - Endpoint de Quotes: respuesta autenticada, asociación al usuario del JWT, códigos de error y rechazo de solicitudes sin token, con el servicio simulado.
 - Historial de tasas: límites de fechas, consulta y ordenamiento del proveedor, cálculo del resumen, períodos sin datos y endpoint protegido con JWT, utilizando mocks de las capas externas correspondientes.
 - Correo: envío de texto y HTML con SES simulado, selección de plantilla para BUY, DEPOSIT y WITHDRAWAL, contenido del comprobante, escape de HTML, rechazo de datos incompletos o tipos no admitidos y manejo de fallos sin propagarlos a la operación.
+- Chat: validación, límite por usuario, FAQ, reintento y respaldo, cancelación global y endpoint protegido, con proveedores simulados.
 
 Las consultas externas se simulan y las pruebas de timeout y vencimiento utilizan temporizadores simulados, sin esperar los tiempos reales.
 
@@ -920,6 +1034,8 @@ Los tests tienen una configuración de TypeScript independiente porque están fu
 npx tsc --project tests/tsconfig.json --noEmit
 ```
 
+<a id="estado-del-proyecto"></a>
+
 ## 📍 Estado del proyecto
 
 ### Implementado
@@ -936,6 +1052,7 @@ npx tsc --project tests/tsconfig.json --noEmit
 - Evolución histórica mediante `GET /api/rates/history`, con puntos ordenados, resumen del período y consultas limitadas al último año.
 - Cotizador mediante `POST /api/quotes`, protegido con JWT, con cálculo decimal, comisión y mínimos configurables, vigencia y repositorio de guardado.
 - Servicio interno de confirmaciones por correo con Amazon SES, validación por operación y plantillas HTML y texto para BUY, DEPOSIT y WITHDRAWAL.
+- Chatbot informativo mediante `POST /api/chat`, con JWT, límite por usuario, FAQ locales y respaldo Gemini/OpenRouter.
 - Configuración de PostgreSQL.
 - Sistema de migraciones de base de datos.
 - Creación y persistencia de usuarios.
