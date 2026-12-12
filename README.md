@@ -40,6 +40,7 @@ Expone una API REST construida con Node.js, Express y TypeScript, persiste infor
 21. [Reglas de negocio](#21-reglas-de-negocio)
 22. [Alcance, limitaciones y pendientes](#22-alcance-limitaciones-y-pendientes)
 23. [Glosario](#23-glosario)
+24. [Chatbot informativo](#24-chatbot-informativo)
 
 ---
 
@@ -56,6 +57,8 @@ El alcance actual contempla tres monedas almacenadas en la billetera:
 - **ARS:** peso argentino.
 
 El módulo de cotizaciones admite únicamente el modo `SEND`: el usuario indica cuánto entrega en la moneda de origen y el backend calcula cuánto recibe en la moneda destino.
+
+El chatbot informativo responde consultas generales sobre EscalaPay mediante FAQ locales y proveedores de IA. No ejecuta operaciones ni consulta datos personales de la billetera.
 
 ### Consideraciones importantes
 
@@ -139,6 +142,9 @@ back-escalapay/
 │   │   └── errorHandler.ts             # AppError + manejador global
 │   ├── modules/
 │   │   ├── auth/                       # controllers, routes, schemas, services
+│   │   ├── chat/                       # client, config, controllers, errors,
+│   │   │                               # middleware, prompts, routes, schemas,
+│   │   │                               # services, types, utils
 │   │   ├── email/                      # client, config, errors, schemas,
 │   │   │                               # services, templates, types
 │   │   ├── quotes/                     # config, controllers, errors,
@@ -151,7 +157,7 @@ back-escalapay/
 │   ├── types/
 │   │   └── httpClient.types.ts
 │   └── utils/
-│       ├── httpClient.ts               # httpGet con timeout y reintentos
+│       ├── httpClient.ts               # GET/POST, timeout y cancelación; reintentos en GET
 │       └── logger.ts                   # Logger JSON con sanitización
 ├── tests/
 │   ├── middleware/
@@ -178,6 +184,7 @@ El árbol refleja la estructura de carpetas y archivos identificada en el códig
 | `quotes` | Validación, cálculo de cotizaciones (comisión y redondeo) y persistencia. |
 | `rates` | Tasas actuales con fallback, caché en memoria, historial de tasas y clientes HTTP de proveedores. |
 | `email` | Construcción y envío de confirmaciones de operación mediante Amazon SES v2. |
+| `chat` | Asistente informativo con FAQ locales, Gemini, respaldo OpenRouter y límite de solicitudes por usuario. |
 | `middleware` | Autenticación JWT y manejo centralizado de errores. |
 | `database` | Migraciones SQL y ejecutor de migraciones. |
 | `utils / types` | Cliente HTTP reutilizable, tipos relacionados y logger con sanitización. |
@@ -195,6 +202,7 @@ La aplicación monta los módulos mediante los siguientes prefijos:
 | `app.use("/api/rates", ratesRoutes)` | `rates.routes.ts` | `GET /api/rates`, `GET /api/rates/history` |
 | `app.use("/api/quotes", quoteRoutes)` | `quotes.routes.ts` | `POST /api/quotes` |
 | `app.use("/api/transactions", transactionRoutes)` | `transaction.routes.ts` | `GET /api/transactions`, `POST /api/transactions` |
+| `app.use("/api/chat", chatRoutes)` | `chat.routes.ts` | `POST /api/chat` |
 | `app.use(errorHandler)` | `errorHandler.ts` | Manejador global de errores al final de la cadena. |
 
 > **Nota de integración:** las rutas de billetera se montan en `/api` y declaran internamente `/wallet/balances`, `/deposits` y `/withdrawals`. Por eso, la URL pública de consulta de saldos es `GET /api/wallet/balances`.
@@ -290,7 +298,7 @@ El servidor se inicia en modo desarrollo mediante `tsx watch`, según el script 
 
 ## 5. Variables de entorno
 
-El backend utiliza variables de entorno para configurar el servidor, la conexión a PostgreSQL, la autenticación, las tasas de cambio, las cotizaciones y el servicio de correo electrónico.
+El backend utiliza variables de entorno para configurar el servidor, la conexión a PostgreSQL, la autenticación, las tasas de cambio, las cotizaciones, el servicio de correo electrónico y los proveedores de IA del chatbot.
 
 Los valores de `.env.example` son referencias de configuración y no contienen credenciales reales. El archivo `.env` está excluido del repositorio mediante `.gitignore`.
 
@@ -332,6 +340,12 @@ AWS_REGION=eu-north-1
 AWS_ACCESS_KEY_ID=
 AWS_SECRET_ACCESS_KEY=
 SES_FROM_EMAIL=
+
+# CHAT
+GEMINI_API_KEY=
+GEMINI_MODEL=
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=
 ```
 
 ### 5.2 Variables del servidor y registro
@@ -401,6 +415,19 @@ Estas variables se utilizan para configurar el envío de correos electrónicos m
 - **Protección de secretos:** el archivo `.env` está excluido mediante `.gitignore`, con la excepción de `.env.example`.
 
 - **Seguridad del repositorio:** nunca deben publicarse contraseñas, claves privadas, tokens ni credenciales reales en GitHub.
+
+### 5.9 Variables del chatbot
+
+Cada proveedor requiere su clave y modelo. Si su configuración falta o es inválida, no puede responder; las FAQ locales siguen disponibles sin credenciales de IA.
+
+| Variable | Propósito | Requerida | Valor predeterminado | Formato y seguridad |
+|---|---|---|---|---|
+| `GEMINI_API_KEY` | Clave del proveedor principal de IA. | Para utilizar Gemini. | Sin valor predeterminado. | Secreto utilizado únicamente en el servidor. |
+| `GEMINI_MODEL` | Modelo de Gemini. | Para utilizar Gemini. | Sin valor predeterminado. | Ejemplo: `gemini-3.5-flash-lite`, sin el prefijo `models/`. |
+| `OPENROUTER_API_KEY` | Clave del proveedor de respaldo. | Para utilizar OpenRouter. | Sin valor predeterminado. | Secreto utilizado únicamente en el servidor. |
+| `OPENROUTER_MODEL` | Modelo de respaldo de OpenRouter. | Para utilizar OpenRouter. | Sin valor predeterminado. | Debe terminar en `:free`. Ejemplo: `nvidia/nemotron-3.5-lightning:free`. |
+
+Los modelos son configurables y su disponibilidad depende de cada proveedor. Los ejemplos no son valores predeterminados del backend. `getChatConfig()` valida la configuración al utilizarla; las claves no se envían al frontend.
 
 ---
 
@@ -1322,6 +1349,55 @@ Se devuelve cuando los filtros son inválidos.
 
 **Importante:** Este endpoint consulta el historial de operaciones de la billetera. No corresponde al historial de tasas de mercado, que se consulta mediante `/api/rates/history`. La tasa utilizada en cada operación se encuentra en el campo `exchangeRate` de la transacción.
 
+### 9.14 POST /api/chat
+
+**Autenticación:** Requerida (`Bearer`). El usuario se identifica mediante el JWT.
+
+**Solicitud:**
+
+```http
+POST /api/chat
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+  "message": "¿Qué monedas puedo utilizar?"
+}
+```
+
+| Campo | Tipo | Condición |
+|---|---|---|
+| `message` | string | Obligatorio y no vacío después de `trim()`. Máximo de 250 unidades UTF-16, medido con `message.length`: un emoji como 😀 cuenta dos. |
+
+El body admite únicamente `message`. Se rechazan campos adicionales, incluidos roles, historial y `userId`.
+
+**Respuesta exitosa (200 OK):**
+
+```json
+{
+  "reply": "Las monedas disponibles en la wallet son USD, EUR y ARS.",
+  "provider": "faq"
+}
+```
+
+La respuesta es un objeto directo, sin contenedor `data`. `reply` es el texto de la respuesta y `provider` puede ser `faq`, `gemini` u `openrouter`.
+
+**Respuestas de error:**
+
+| HTTP | Código | Situación | Formato |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | Body o mensaje inválidos. | `{ message, code }` |
+| 401 | Según el middleware JWT. | Token ausente, inválido o vencido. | `{ message }` |
+| 429 | `RATE_LIMIT_EXCEEDED` | Se superaron cinco solicitudes en una ventana móvil de 60 segundos. | `{ status, code, message }` |
+| 503 | `CHAT_UNAVAILABLE` | No hay una FAQ adecuada y los proveedores no entregaron una respuesta utilizable dentro del presupuesto. | `{ status, code, message }` |
+| 500 | `INTERNAL_SERVER_ERROR` | Error inesperado derivado al manejador global. | `{ status, code, message }` |
+
+La ruta aplica JWT, límite de solicitudes y controlador, en ese orden. Las respuestas FAQ y las solicitudes con mensajes inválidos también consumen el límite por usuario autenticado. No se envía el encabezado `Retry-After`.
+
+El flujo de proveedores, los tiempos y el alcance se describen en la [sección 24](#24-chatbot-informativo).
+
 ## 10. Módulo Wallet
 
 El módulo Wallet concentra la lógica de la billetera: consulta de saldos, depósitos, retiros, compras e historial de transacciones.
@@ -1711,6 +1787,8 @@ La API presenta diferentes estructuras de error según el controlador, servicio 
 | Controlador de retiros (validación) | `{ message, errors }` | Datos de retiro inválidos |
 | Historial (validación) | `{ status, code, message, errors: flatten }` | `VALIDATION_ERROR` |
 | Rates, Quotes e historial de tasas | `{ message, code }` | `VALIDATION_ERROR`, `FX_PROVIDERS_UNAVAILABLE`, `SAME_CURRENCY` |
+| Chat (validación) | `{ message, code }` | `VALIDATION_ERROR` |
+| Chat (límite y disponibilidad) | `{ status, code, message }` | `RATE_LIMIT_EXCEEDED`, `CHAT_UNAVAILABLE` |
 | Auth (controlador y servicio) | `{ message }` o `{ message, errors }` | Correo ya registrado, credenciales incorrectas |
 | Middleware JWT | `{ message }` | Token inválido o expirado |
 | Balances (404) | `{ message: "Wallet not found" }` | Billetera no encontrada |
@@ -1731,6 +1809,8 @@ Los códigos observados en la implementación incluyen:
 | `QUOTE_AMOUNT_BELOW_MINIMUM` | Importe inferior al mínimo permitido. |
 | `FX_PROVIDERS_UNAVAILABLE` | Proveedores de tasas de cambio no disponibles. |
 | `FX_HISTORY_UNAVAILABLE` | Historial de tasas no disponible. |
+| `RATE_LIMIT_EXCEEDED` | Límite de solicitudes del chatbot superado. |
+| `CHAT_UNAVAILABLE` | No se obtuvo una respuesta utilizable del chatbot. |
 | `INVALID_CURRENCY` | Moneda inválida. |
 | `INVALID_AMOUNT` | Importe inválido. |
 | `INVALID_IDEMPOTENCY_KEY` | Clave de idempotencia inválida. |
@@ -1847,6 +1927,8 @@ Los resultados corresponden a la suite completa en verde al momento de la audito
 
 Los resultados se reconfirmaron sin cambios el **11 de diciembre de 2026**, durante la revisión documental: 37 archivos y 252 pruebas en verde.
 
+Estas cifras y los conteos de uso de Supertest corresponden a la auditoría previa al chatbot; no incluyen sus nuevas pruebas, descritas en la sección 18.2.
+
 **Cobertura de pruebas:** este documento no declara ningún porcentaje de cobertura, ya que no se identificó una herramienta de cobertura ni un script asociado en el código revisado.
 
 ### 18.2. Organización y alcance de las pruebas
@@ -1860,6 +1942,9 @@ Los resultados se reconfirmaron sin cambios el **11 de diciembre de 2026**, dura
 | Quotes | `quote.routes`, `quote.schema`, `quote.service`, `quoteCalculator` | Cálculo decimal, comisión, mínimos, vigencia, persistencia y errores. |
 | Wallet | `buy.controller`, `buy.service`, `deposit.schema/service`, `withdrawal.controller/service`, `wallet.controller/service/routes`, `transaction-history.*`, `chat-*-context` | Depósitos, retiros, compras, saldos, historial e idempotencia. |
 | Email | `email.service`, `operation-notification.service`, `sesClient` | Plantillas HTML/texto, escape, validaciones y fallos con SES simulado. |
+| Chat | `chat.schema`, `chatRateLimiter`, `faq.service`, `chat.service`, `chat.routes` | Validación estricta, límite por usuario, FAQ, reintento y respaldo de proveedores, cancelación global y endpoint protegido con JWT. |
+
+Las pruebas del cliente HTTP compartido también contemplan solicitudes POST y cancelación externa. Los proveedores de IA se simulan en las pruebas del servicio y del endpoint.
 
 ### 18.3. Comandos disponibles
 
@@ -1949,6 +2034,8 @@ Para garantizar una integración consistente entre los equipos de backend y fron
 
     Los demás orígenes serán rechazados.
 
+11. **Chatbot:** enviar únicamente `{ message }` a `POST /api/chat` con JWT y mostrar `reply` como texto. Configurar un timeout de **20 segundos solo para Chat**, gestionar HTTP `429` y `503`, y no enviar roles ni el historial visual al backend.
+
 ## 21. Reglas de negocio
 
 La siguiente tabla resume las reglas de negocio identificadas en el código y sus respectivas fuentes de implementación.
@@ -1987,6 +2074,7 @@ Las siguientes funcionalidades están respaldadas por el código y las pruebas d
 - Historial de transacciones con filtros y paginación.
 - Consulta de tasas actuales con fallback y caché, e historial de tasas mediante Frankfurter.
 - Confirmaciones por correo mediante AWS SES para operaciones `BUY`, `DEPOSIT` y `WITHDRAWAL`.
+- Chatbot informativo mediante `POST /api/chat`, protegido con JWT, con FAQ locales, proveedores Gemini/OpenRouter y límite de solicitudes por usuario.
 - Manejo centralizado de errores, logger con sanitización y suite de pruebas con 37 archivos y 252 pruebas en verde.
 
 ### 22.2. Funcionalidades no implementadas
@@ -2038,6 +2126,43 @@ Los siguientes puntos corresponden a recomendaciones y posibles mejoras futuras;
 | **Zod** | Librería de validación usada en entradas, configuraciones y respuestas de proveedores externos. |
 
 ---
+
+## 24. Chatbot informativo
+
+El módulo `src/modules/chat/` brinda orientación general sobre EscalaPay. Su contrato HTTP se documenta en [POST /api/chat](#914-post-apichat) y sus variables de entorno en la [sección 5.9](#59-variables-del-chatbot).
+
+### 24.1. Flujo de respuesta
+
+1. Busca una respuesta entre las FAQ locales. Normaliza el texto, contempla preguntas y alias, y responde localmente cuando reconoce una única FAQ.
+2. Si no encuentra una FAQ adecuada, consulta Gemini con instrucciones de sistema definidas en el backend y separadas del mensaje del usuario.
+3. Gemini permite un único reintento, con espera de un segundo, ante errores de red, timeout o estados HTTP `408`, `500`, `502`, `503` y `504`.
+4. Si Gemini no entrega una respuesta utilizable, intenta una vez con OpenRouter, siempre que quede presupuesto de tiempo.
+5. Si no obtiene respuesta, devuelve HTTP `503 CHAT_UNAVAILABLE`.
+
+Las respuestas de los proveedores se validan antes de devolverlas. El backend construye el objeto `{ reply, provider }`; el modelo genera únicamente el texto de respuesta. `httpPost()` no realiza reintentos automáticos: el servicio Chat controla el reintento de Gemini.
+
+Las FAQ incluyen monedas, uso de la billetera, cotizaciones, comisiones y operaciones simuladas. La comisión y la vigencia se obtienen de la configuración actual del cotizador.
+
+### 24.2. Límites y tiempos
+
+| Concepto | Comportamiento |
+|---|---|
+| Mensaje | Máximo de 250 unidades UTF-16 después de `trim()`. |
+| Solicitudes | Cinco por usuario autenticado en cualquier ventana móvil de 60 segundos, incluidas FAQ y mensajes inválidos. |
+| Contador | En memoria; se reinicia con el proceso y no se comparte entre instancias. |
+| Timeout por intento externo | Hasta 4000 ms, limitado también por el tiempo global restante. |
+| Presupuesto global de proveedores | 15000 ms, con deadline y cancelación mediante `AbortController`, incluida la espera del reintento. |
+| Timeout acordado con frontend | 20000 ms, únicamente para Chat. |
+
+Los tiempos limitan la espera del backend; no garantizan una duración exacta de red observada desde el navegador.
+
+### 24.3. Alcance y conversaciones
+
+- El chatbot no ejecuta compras, depósitos ni retiros, y no modifica datos.
+- No consulta balances ni movimientos personales ni utiliza los servicios de contexto de Wallet. Orienta al usuario hacia las pantallas correspondientes.
+- Los clientes de IA reciben las instrucciones generales del producto y el mensaje de la solicitud, sin herramientas de acceso a SQL, archivos u operaciones financieras.
+- Cada petición es independiente: no se persisten conversaciones ni se envía al modelo el historial visual del frontend.
+- El frontend debe mostrar `reply` como texto; las claves de los proveedores permanecen en el servidor.
 
 ## Mantenimiento del README
 
