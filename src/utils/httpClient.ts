@@ -1,5 +1,5 @@
 import { HttpClientError } from "../errors/HttpClientError.js"
-import type { HttpGetOptions } from "../types/httpClient.types.js"
+import type { HttpGetOptions, HttpPostOptions, HttpRequestOptions } from "../types/httpClient.types.js"
 
 const RETRY_DELAY_MS = 500
 
@@ -22,24 +22,47 @@ function isRetryable(error: unknown): boolean {
 
 async function requestOnce(
     url: string,
-    options: HttpGetOptions = {}
+    options: HttpRequestOptions = {}
 ): Promise<unknown> {
-    const { timeoutMs = 4000, headers = {} } = options
+    const {
+        timeoutMs = 4000,
+        headers = {},
+        method = "GET",
+        body,
+        signal: externalSignal
+    } = options
 
     const controller = new AbortController()
+
+    const requestSignal = externalSignal
+        ? AbortSignal.any([controller.signal, externalSignal])
+        : controller.signal
 
     const timeoutId = setTimeout(() => {
         controller.abort()
     }, timeoutMs)
 
     try {
+        if (externalSignal?.aborted) {
+            throw new HttpClientError(
+                "La petición al servicio externo fue cancelada",
+                "ABORTED"
+            )
+        }
+
         const response = await fetch(url, {
-            method: "GET",
+            method,
             headers: {
                 Accept: "application/json",
+                ...(method === "POST"
+                    ? { "Content-Type": "application/json" }
+                    : {}),
                 ...headers
             },
-            signal: controller.signal
+            signal: requestSignal,
+            ...(body !== undefined
+                ? { body: JSON.stringify(body) }
+                : {})
         })
 
         if (!response.ok) {
@@ -64,6 +87,13 @@ async function requestOnce(
             throw error
         }
     } catch (error) {
+        if (externalSignal?.aborted) {
+            throw new HttpClientError(
+                "La petición al servicio externo fue cancelada",
+                "ABORTED"
+            )
+        }
+
         if (controller.signal.aborted) {
             throw new HttpClientError(
                 "La petición al servicio externo superó el tiempo de espera",
@@ -101,4 +131,16 @@ export async function httpGet(
     }
 
     return requestOnce(url, options)
+}
+
+export async function httpPost(
+    url: string,
+    body: Record<string, unknown>,
+    options: HttpPostOptions = {}
+): Promise<unknown> {
+    return requestOnce(url, {
+        ...options,
+        method: "POST",
+        body
+    })
 }
