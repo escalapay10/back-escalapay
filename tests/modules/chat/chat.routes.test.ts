@@ -74,9 +74,12 @@ describe("Endpoint del chatbot", () => {
         expect(response.status).toBe(200)
         expect(response.body).toEqual(result)
 
-        expect(chatMock).toHaveBeenCalledExactlyOnceWith({
-            message: "¿Qué monedas puedo utilizar?"
-        })
+        expect(chatMock).toHaveBeenCalledExactlyOnceWith(
+    {
+        message: "¿Qué monedas puedo utilizar?"
+    },
+    "550e8400-e29b-41d4-a716-446655440000"
+     )
     })
 
     it("Debe rechazar roles e identificadores enviados por el cliente", async () => {
