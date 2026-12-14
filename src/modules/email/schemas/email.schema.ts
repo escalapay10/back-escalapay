@@ -40,3 +40,7 @@ export const operationConfirmationSchema = z.discriminatedUnion(
         })
     ]
 )
+
+export const emailFunctionResponseSchema = z.object({
+    messageId: z.string().trim().min(1)
+})

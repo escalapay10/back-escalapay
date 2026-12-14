@@ -1,13 +1,22 @@
 import { z } from "zod"
 
 const emailConfigSchema = z.object({
-    region: z.string().trim().min(1),
-    fromEmail: z.string().trim().pipe(z.email())
+    functionUrl: z.string()
+        .trim()
+        .pipe(z.url({
+            protocol: /^https?$/
+        })),
+    functionSecret: z.string().trim().min(1)
 })
 
 export function getEmailConfig() {
-    return emailConfigSchema.parse({
-        region: process.env.AWS_REGION,
-        fromEmail: process.env.SES_FROM_EMAIL
+    const config = emailConfigSchema.parse({
+        functionUrl: process.env.EMAIL_FUNCTION_URL,
+        functionSecret: process.env.EMAIL_FUNCTION_SECRET
     })
+
+    return {
+        ...config,
+        timeoutMs: 5000
+    }
 }

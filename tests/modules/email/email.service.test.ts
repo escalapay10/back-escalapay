@@ -1,17 +1,20 @@
-import { describe, it, expect, vi, afterEach } from "vitest"
+import {
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach
+} from "vitest"
 import {
     sendOperationConfirmation
 } from "../../../src/modules/email/services/email.service.js"
-import {
-    sendEmail
-} from "../../../src/modules/email/client/sesClient.js"
-import {
-    EmailSendError
-} from "../../../src/modules/email/errors/EmailSendError.js"
+import { httpPost } from "../../../src/utils/httpClient.js"
+import { HttpClientError } from "../../../src/errors/HttpClientError.js"
 import { logger } from "../../../src/utils/logger.js"
 
-vi.mock("../../../src/modules/email/client/sesClient.js", () => ({
-    sendEmail: vi.fn()
+vi.mock("../../../src/utils/httpClient.js", () => ({
+    httpPost: vi.fn()
 }))
 
 vi.mock("../../../src/utils/logger.js", () => ({
@@ -21,16 +24,30 @@ vi.mock("../../../src/utils/logger.js", () => ({
     }
 }))
 
-const sendEmailMock = vi.mocked(sendEmail)
+const httpPostMock = vi.mocked(httpPost)
+
+const functionUrl =
+    "https://frontend.example.com/api/transaction-email"
+
+const functionSecret = "secreto-de-prueba"
 
 const commonData = {
     to: "usuario@example.com",
-    userName: "Matías <prueba>",
+    userName: "Matías",
     transactionId: "PRUEBA-EMAIL-001",
-    completedAt: "2026-12-05T16:30:00.000Z"
+    completedAt: "2026-12-14T16:30:00.000Z"
+}
+
+const balanceData = {
+    ...commonData,
+    type: "DEPOSIT",
+    currency: "USD",
+    amount: "100.00"
 }
 
 const purchaseData = {
+    ...commonData,
+    type: "BUY",
     quoteId: "550e8400-e29b-41d4-a716-446655440000",
     sourceCurrency: "USD",
     targetCurrency: "EUR",
@@ -43,83 +60,57 @@ const purchaseData = {
     provider: "frankfurter"
 }
 
-describe("Confirmación de operaciones por correo", () => {
-    afterEach(() => {
-        vi.resetAllMocks()
+describe("Confirmación de operaciones mediante Vercel", () => {
+    beforeEach(() => {
+        vi.stubEnv("EMAIL_FUNCTION_URL", functionUrl)
+        vi.stubEnv("EMAIL_FUNCTION_SECRET", functionSecret)
+
+        httpPostMock.mockResolvedValue({
+            messageId: "ses-message-123"
+        })
     })
 
-    it.each([
-        ["BUY", "EscalaPay | Confirmación de compra de divisas"],
-        ["DEPOSIT", "EscalaPay | Confirmación de depósito"],
-        ["WITHDRAWAL", "EscalaPay | Confirmación de retiro"]
-    ])(
-        "Debe preparar y enviar la confirmación de %s",
-        async (type, subject) => {
-            sendEmailMock.mockResolvedValue("ses-message-123")
+    afterEach(() => {
+        vi.resetAllMocks()
+        vi.unstubAllEnvs()
+    })
 
+    it.each(["DEPOSIT", "WITHDRAWAL", "BUY"] as const)(
+        "Debe solicitar la confirmación de %s con el contrato actual",
+        async (type) => {
             const input = type === "BUY"
-                ? {
-                    ...commonData,
-                    ...purchaseData,
-                    type
-                }
-                : {
-                    ...commonData,
-                    type,
-                    currency: "USD",
-                    amount: "100.00"
-                }
+                ? purchaseData
+                : { ...balanceData, type }
 
             const result = await sendOperationConfirmation(input)
 
             expect(result).toBe(true)
 
-            expect(sendEmailMock).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({
-                    to: commonData.to,
-                    subject,
-                    text: expect.stringContaining(
-                        commonData.transactionId
-                    ),
-                    html: expect.stringContaining(
-                        "Matías &lt;prueba&gt;"
-                    )
-                })
+            expect(httpPostMock).toHaveBeenCalledExactlyOnceWith(
+                functionUrl,
+                input,
+                {
+                    timeoutMs: 5000,
+                    headers: {
+                        Authorization: `Bearer ${functionSecret}`
+                    }
+                }
             )
 
-            expect(logger.info).toHaveBeenCalledOnce()
+            expect(logger.info).toHaveBeenCalledWith(
+                expect.any(String),
+                {
+                    transactionId: commonData.transactionId,
+                    operationType: type,
+                    messageId: "ses-message-123"
+                }
+            )
+
+            expect(logger.warn).not.toHaveBeenCalled()
         }
     )
 
-    it("Debe incluir las condiciones de la cotización en el comprobante de compra", async () => {
-        sendEmailMock.mockResolvedValue("ses-message-123")
-
-        await sendOperationConfirmation({
-            ...commonData,
-            ...purchaseData,
-            type: "BUY"
-        })
-
-        const expectedDetails = [
-            "Compraste: 91.08 EUR",
-            "Pagaste en total: 100.00 USD",
-            "Comisión incluida (1 %): 1.00 USD",
-            "Importe convertido: 99.00 USD",
-            "Tasa aplicada: 1 USD = 0.92 EUR",
-            "Proveedor: Frankfurter",
-            `Cotización: ${purchaseData.quoteId}`
-        ]
-
-        for (const detail of expectedDetails) {
-            expect(sendEmailMock).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    text: expect.stringContaining(detail)
-                })
-            )
-        }
-    })
-
-    it("Debe rechazar datos incompletos sin intentar enviar el correo", async () => {
+    it("Debe rechazar datos incompletos sin llamar a Vercel", async () => {
         const result = await sendOperationConfirmation({
             ...commonData,
             type: "WITHDRAWAL",
@@ -127,34 +118,101 @@ describe("Confirmación de operaciones por correo", () => {
         })
 
         expect(result).toBe(false)
-        expect(sendEmailMock).not.toHaveBeenCalled()
+        expect(httpPostMock).not.toHaveBeenCalled()
         expect(logger.warn).toHaveBeenCalledOnce()
     })
 
-    it("Debe rechazar EXCHANGE porque no es una operación admitida", async () => {
+    it("Debe rechazar un tipo de operación no admitido", async () => {
         const result = await sendOperationConfirmation({
-            ...commonData,
             ...purchaseData,
             type: "EXCHANGE"
         })
 
         expect(result).toBe(false)
-        expect(sendEmailMock).not.toHaveBeenCalled()
+        expect(httpPostMock).not.toHaveBeenCalled()
     })
 
-    it("Debe devolver false y registrar el fallo sin propagar el error de envío", async () => {
-        sendEmailMock.mockRejectedValue(new EmailSendError())
+    it.each([
+        "EMAIL_FUNCTION_URL",
+        "EMAIL_FUNCTION_SECRET"
+    ] as const)(
+        "Debe evitar la llamada si falta %s",
+        async (variable) => {
+            vi.stubEnv(variable, "")
 
-        await expect(
-            sendOperationConfirmation({
-                ...commonData,
-                ...purchaseData,
-                type: "BUY"
-            })
-        ).resolves.toBe(false)
+            const result =
+                await sendOperationConfirmation(balanceData)
 
-        expect(sendEmailMock).toHaveBeenCalledOnce()
-        expect(logger.warn).toHaveBeenCalledOnce()
-        expect(logger.info).not.toHaveBeenCalled()
-    })
+            expect(result).toBe(false)
+            expect(httpPostMock).not.toHaveBeenCalled()
+        }
+    )
+
+    it.each([
+        {},
+        { messageId: "" },
+        { messageId: 123 }
+    ])(
+        "Debe rechazar una respuesta sin messageId válido: %j",
+        async (response) => {
+            httpPostMock.mockResolvedValue(response)
+
+            const result =
+                await sendOperationConfirmation(balanceData)
+
+            expect(result).toBe(false)
+            expect(httpPostMock).toHaveBeenCalledOnce()
+            expect(logger.info).not.toHaveBeenCalled()
+            expect(logger.warn).toHaveBeenCalledOnce()
+        }
+    )
+
+    it.each([400, 401, 500, 502])(
+        "Debe devolver false ante HTTP %s sin repetir la llamada",
+        async (status) => {
+            httpPostMock.mockRejectedValue(
+                new HttpClientError(
+                    "La función respondió con un error",
+                    "HTTP_ERROR",
+                    status
+                )
+            )
+
+            await expect(
+                sendOperationConfirmation(balanceData)
+            ).resolves.toBe(false)
+
+            expect(httpPostMock).toHaveBeenCalledOnce()
+            expect(logger.info).not.toHaveBeenCalled()
+
+            expect(logger.warn).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.objectContaining({
+                    transactionId: commonData.transactionId,
+                    errorType: "HttpClientError",
+                    httpStatus: status
+                })
+            )
+        }
+    )
+
+    it.each(["TIMEOUT", "NETWORK_ERROR"] as const)(
+        "Debe devolver false ante %s sin propagar el error",
+        async (code) => {
+            httpPostMock.mockRejectedValue(
+                new HttpClientError(
+                    "Falló la comunicación con la función",
+                    code
+                )
+            )
+
+            await expect(
+                sendOperationConfirmation(purchaseData)
+            ).resolves.toBe(false)
+
+            expect(httpPostMock).toHaveBeenCalledOnce()
+            expect(logger.warn).toHaveBeenCalledOnce()
+            expect(logger.info).not.toHaveBeenCalled()
+        }
+    )
 })
