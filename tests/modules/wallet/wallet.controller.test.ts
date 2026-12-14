@@ -1,4 +1,3 @@
-
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Request, Response, NextFunction } from "express";
 
@@ -102,7 +101,7 @@ describe("Wallet Controller", () => {
   it("Debe registrar un depósito y solicitar el envío del correo", async () => {
     req.body = {
       currency: "USD",
-      amount: "100.00",
+      amount: "1000.00",
       idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
     };
 
@@ -114,10 +113,10 @@ describe("Wallet Controller", () => {
         type: "DEPOSIT",
         status: "COMPLETED",
         target_currency: "USD",
-        target_amount: "100.00",
+        target_amount: "1000.00",
         created_at: createdAt,
       },
-      balance: "100.00",
+      balance: "1000.00",
       replayed: false,
     };
 
@@ -128,7 +127,7 @@ describe("Wallet Controller", () => {
     expect(mockCreateDeposit).toHaveBeenCalledWith({
       userId: "user-123",
       currency: "USD",
-      amount: "100.00",
+      amount: "1000.00",
       idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
     });
 
@@ -136,7 +135,7 @@ describe("Wallet Controller", () => {
       type: "DEPOSIT",
       transactionId: "transaction-123",
       currency: "USD",
-      amount: "100.00",
+      amount: "1000.00",
       completedAt: createdAt,
     });
 
@@ -147,7 +146,7 @@ describe("Wallet Controller", () => {
   it("Debe responder 200 y no reenviar el correo si el depósito es repetido", async () => {
     req.body = {
       currency: "USD",
-      amount: "100.00",
+      amount: "1000.00",
       idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
     };
 
@@ -168,7 +167,7 @@ describe("Wallet Controller", () => {
   it("Debe mantener el depósito exitoso aunque falle el envío del correo", async () => {
     req.body = {
       currency: "USD",
-      amount: "100.00",
+      amount: "1000.00",
       idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
     };
 
@@ -178,10 +177,10 @@ describe("Wallet Controller", () => {
         type: "DEPOSIT",
         status: "COMPLETED",
         target_currency: "USD",
-        target_amount: "100.00",
+        target_amount: "1000.00",
         created_at: new Date("2026-12-09T12:00:00Z"),
       },
-      balance: "100.00",
+      balance: "1000.00",
       replayed: false,
     });
 
@@ -197,7 +196,7 @@ describe("Wallet Controller", () => {
   it("Debe rechazar los datos inválidos antes de llamar al servicio", async () => {
     req.body = {
       currency: "COP",
-      amount: "100.00",
+      amount: "1000.00",
       idempotencyKey: "invalid-key",
     };
 
@@ -218,7 +217,7 @@ describe("Wallet Controller", () => {
   it("Debe enviar los errores del servicio de depósitos al middleware", async () => {
     req.body = {
       currency: "USD",
-      amount: "100.00",
+      amount: "1000.00",
       idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
     };
 
