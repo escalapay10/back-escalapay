@@ -84,9 +84,9 @@ describe("Rutas de Wallet", () => {
   });
 
   it("registra un depósito para el usuario autenticado", async () => {
-    const depositRequest = {
+        const depositRequest = {
       currency: "USD",
-      amount: "100.00",
+      amount: "1000.00",
       idempotencyKey: "550e8400-e29b-41d4-a716-446655440001",
     };
 
@@ -95,7 +95,7 @@ describe("Rutas de Wallet", () => {
         id: "transaction-deposit-test",
         type: "DEPOSIT",
         target_currency: "USD",
-        target_amount: "100.00",
+        target_amount: "1000.00",
       },
       balance: "100.00",
       replayed: false,

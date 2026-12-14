@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEPOSIT_LIMITS } from "../config/deposit-limits.js";
 
 // Monedas permitidas para las operaciones de la billetera.
 const depositCurrencySchema = z.enum(["USD", "EUR", "ARS"]);
@@ -21,8 +22,29 @@ const depositAmountSchema = z
 const idempotencyKeySchema = z.string().uuid();
 
 // Esquema completo de la solicitud de depósito.
-export const depositRequestSchema = z.object({
-  currency: depositCurrencySchema,
-  amount: depositAmountSchema,
-  idempotencyKey: idempotencyKeySchema,
-});
+export const depositRequestSchema = z
+  .object({
+    currency: depositCurrencySchema,
+    amount: depositAmountSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .superRefine((data, ctx) => {
+    const amount = Number(data.amount);
+    const limits = DEPOSIT_LIMITS[data.currency];
+
+    if (amount < limits.min) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["amount"],
+        message: `El depósito mínimo para ${data.currency} es ${limits.min}`,
+      });
+    }
+
+    if (amount > limits.max) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["amount"],
+        message: `El depósito máximo para ${data.currency} es ${limits.max}`,
+      });
+    }
+  });
