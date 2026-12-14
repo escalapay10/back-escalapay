@@ -1,9 +1,8 @@
-import { sendEmail } from "../client/sesClient.js"
-import { operationConfirmationSchema } from "../schemas/email.schema.js"
-import { buildPurchaseConfirmationEmail } from "../templates/purchaseConfirmation.template.js"
-import { buildBalanceConfirmationEmail } from "../templates/balanceConfirmation.template.js"
-import type { EmailMessage } from "../types/email.types.js"
+import { HttpClientError } from "../../../errors/HttpClientError.js"
+import { httpPost } from "../../../utils/httpClient.js"
 import { logger } from "../../../utils/logger.js"
+import { getEmailConfig } from "../config/email.config.js"
+import { emailFunctionResponseSchema, operationConfirmationSchema } from "../schemas/email.schema.js"
 
 export async function sendOperationConfirmation(
     input: unknown
@@ -15,22 +14,23 @@ export async function sendOperationConfirmation(
 
         transactionId = data.transactionId
 
-        let message: EmailMessage
+        const config = getEmailConfig()
 
-        switch (data.type) {
-            case "BUY":
-                message = buildPurchaseConfirmationEmail(data)
-                break
+        const response = await httpPost(
+            config.functionUrl,
+            data,
+            {
+                timeoutMs: config.timeoutMs,
+                headers: {
+                    Authorization: `Bearer ${config.functionSecret}`
+                }
+            }
+        )
 
-            case "DEPOSIT":
-            case "WITHDRAWAL":
-                message = buildBalanceConfirmationEmail(data)
-                break
-        }
+        const { messageId } =
+            emailFunctionResponseSchema.parse(response)
 
-        const messageId = await sendEmail(message)
-
-        logger.info("Correo de confirmación aceptado por SES", {
+        logger.info("Función de correo confirmó la aceptación por SES", {
             transactionId,
             operationType: data.type,
             messageId
@@ -42,7 +42,10 @@ export async function sendOperationConfirmation(
             transactionId,
             errorType: error instanceof Error
                 ? error.name
-                : "UnknownError"
+                : "UnknownError",
+            httpStatus: error instanceof HttpClientError
+                ? error.status
+                : undefined
         })
 
         return false

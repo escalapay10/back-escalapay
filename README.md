@@ -5,7 +5,7 @@
 
 Backend de **EscalaPay**, una billetera digital multimoneda orientada a la consulta de tasas de referencia, generación de cotizaciones y ejecución de operaciones financieras **simuladas** dentro de una billetera.
 
-Expone una API REST construida con Node.js, Express y TypeScript, persiste información en PostgreSQL, autentica usuarios mediante JWT, consulta proveedores externos de tasas y envía confirmaciones de operación mediante Amazon SES.
+Expone una API REST construida con Node.js, Express y TypeScript, persiste información en PostgreSQL, autentica usuarios mediante JWT, consulta proveedores externos de tasas y solicita confirmaciones de operación a una Vercel Function que envía los correos mediante Amazon SES.
 
 > [!IMPORTANT]
 > **Alcance financiero:** los depósitos y retiros implementados modifican los saldos internos de la billetera como operaciones simuladas. Este backend no integra recaudo, desembolso ni procesamiento de pagos reales. Las tasas de los proveedores son referencias y no constituyen una oferta de mercado vinculante.
@@ -48,7 +48,7 @@ Expone una API REST construida con Node.js, Express y TypeScript, persiste infor
 
 EscalaPay es una billetera digital multimoneda orientada a la consulta de tasas de cambio, la generación de cotizaciones y la gestión de operaciones financieras simuladas.
 
-El backend expone una API REST con Node.js, Express y TypeScript; persiste en PostgreSQL, autentica con JWT, consulta tasas de referencia a proveedores externos y envía confirmaciones de operación mediante Amazon SES.
+El backend expone una API REST con Node.js, Express y TypeScript; persiste en PostgreSQL, autentica con JWT, consulta tasas de referencia a proveedores externos y prepara los datos de las confirmaciones de operación. Una función del proyecto frontend, alojada en Vercel, construye los correos y los envía mediante Amazon SES.
 
 El alcance actual contempla tres monedas almacenadas en la billetera:
 
@@ -90,9 +90,8 @@ Las versiones indicadas corresponden a los rangos declarados en `package.json`. 
 | decimal.js | `^10.6.0` | Cálculos monetarios con redondeo `ROUND_HALF_UP` |
 | cors | `^2.8.6` | Control de orígenes permitidos |
 | dotenv | `^18.0.10` | Carga de variables de entorno |
-| @aws-sdk/client-sesv2 | `^3.1187.0` | Envío de correos por Amazon SES v2 |
 | Vitest | `^4.1.12` (4.1.12 observado en la ejecución) | Pruebas automatizadas |
-| Supertest | `^7.3.2` (devDependency) | Pruebas HTTP de endpoints (usado en 6 archivos de prueba) |
+| Supertest | `^7.3.2` (devDependency) | Pruebas HTTP de endpoints |
 | tsx | `^4.23.15` (devDependency) | Ejecución de TypeScript en desarrollo y migraciones |
 
 ### 2.1 Configuración de herramientas
@@ -111,7 +110,7 @@ Las versiones indicadas corresponden a los rangos declarados en `package.json`. 
 
 El backend separa responsabilidades por módulo. En cada módulo, las rutas declaran los endpoints y el middleware de autenticación; los controladores validan las solicitudes con Zod y traducen los errores a respuestas HTTP; los servicios contienen la lógica de negocio y el acceso a SQL dentro de transacciones.
 
-El módulo `Quotes` incorpora un repositorio dedicado. Las integraciones externas viven en clientes propios para tasas de cambio y correo electrónico. El manejo de errores y el logger son componentes transversales.
+El módulo `Quotes` incorpora un repositorio dedicado. Las integraciones de tasas y chat tienen clientes propios; el módulo Email utiliza el cliente HTTP compartido para solicitar el envío a Vercel. Las plantillas y la integración directa con SES pertenecen al proyecto frontend. El manejo de errores y el logger son componentes transversales.
 
 ### 3.2 Árbol de directorios real
 
@@ -145,8 +144,14 @@ back-escalapay/
 │   │   ├── chat/                       # client, config, controllers, errors,
 │   │   │                               # middleware, prompts, routes, schemas,
 │   │   │                               # services, types, utils
-│   │   ├── email/                      # client, config, errors, schemas,
-│   │   │                               # services, templates, types
+│   │   ├── email/
+│   │   │   ├── config/
+│   │   │   │   └── email.config.ts      # URL, secreto y timeout de la función
+│   │   │   ├── schemas/
+│   │   │   │   └── email.schema.ts      # Body por operación y respuesta de Vercel
+│   │   │   └── services/
+│   │   │       ├── email.service.ts     # Validación y solicitud HTTP a Vercel
+│   │   │       └── operation-notification.service.ts # Datos del usuario y cotización
 │   │   ├── quotes/                     # config, controllers, errors,
 │   │   │                               # repositories, routes, schemas,
 │   │   │                               # services, types
@@ -162,6 +167,14 @@ back-escalapay/
 ├── tests/
 │   ├── middleware/
 │   ├── modules/
+│   │   ├── auth/
+│   │   ├── chat/
+│   │   ├── email/
+│   │   │   ├── email.service.test.ts
+│   │   │   └── operation-notification.service.test.ts
+│   │   ├── quotes/
+│   │   ├── rates/
+│   │   └── wallet/
 │   ├── utils/
 │   ├── app.test.ts
 │   └── tsconfig.json
@@ -183,7 +196,7 @@ El árbol refleja la estructura de carpetas y archivos identificada en el códig
 | `wallet` | Saldos, depósitos, retiros, compras (`BUY`), historial de transacciones y servicios de contexto de solo lectura para Chat. |
 | `quotes` | Validación, cálculo de cotizaciones (comisión y redondeo) y persistencia. |
 | `rates` | Tasas actuales con fallback, caché en memoria, historial de tasas y clientes HTTP de proveedores. |
-| `email` | Construcción y envío de confirmaciones de operación mediante Amazon SES v2. |
+| `email` | Preparación y validación de los datos de confirmación, y solicitud autenticada a la Vercel Function que envía mediante SES. |
 | `chat` | Asistente informativo con FAQ locales, Gemini, respaldo OpenRouter y límite de solicitudes por usuario. |
 | `middleware` | Autenticación JWT y manejo centralizado de errores. |
 | `database` | Migraciones SQL y ejecutor de migraciones. |
@@ -238,8 +251,8 @@ Antes de instalar y ejecutar el backend, se necesitan los siguientes componentes
 | Node.js y npm | Entorno de ejecución y administración de dependencias. El repositorio no declara un campo `engines` en `package.json`, por lo que no fija una versión mínima oficial. |
 | Git | Para clonar y gestionar el repositorio. |
 | PostgreSQL | Base de datos accesible desde el entorno de ejecución. |
-| Conexión a Internet | Necesaria para consultar Frankfurter y ExchangeRate-API. |
-| Credenciales AWS | Se requieren permisos `ses:SendEmail` y una dirección verificada únicamente si se desean realizar envíos mediante SES. |
+| Conexión a Internet | Necesaria para consultar los proveedores de tasas, los proveedores de IA y la función de correo. |
+| Función de correo en Vercel | Necesaria para enviar confirmaciones: configurar su URL y el secreto compartido en el backend. La región, las credenciales AWS y el remitente verificado se configuran en el proyecto que ejecuta la función. |
 | Clave de ExchangeRate-API | Necesaria si se quiere habilitar el proveedor secundario de tasas. |
 
 ### 4.2 Clonar el repositorio
@@ -335,11 +348,9 @@ QUOTE_MIN_USD=5.00
 QUOTE_MIN_EUR=5.00
 QUOTE_MIN_ARS=10000.00
 
-# AWS SES
-AWS_REGION=eu-north-1
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
-SES_FROM_EMAIL=
+# EMAIL FUNCTION
+EMAIL_FUNCTION_URL=
+EMAIL_FUNCTION_SECRET=
 
 # AI CHAT - GEMINI / OPENROUTER
 GEMINI_API_KEY=
@@ -393,16 +404,16 @@ Las siguientes variables controlan la comisión, la vigencia y los importes mín
 | `QUOTE_MIN_EUR` | Importe mínimo de origen en EUR. | No | `5.00` | Cadena numérica con dos decimales. |
 | `QUOTE_MIN_ARS` | Importe mínimo de origen en ARS. | No | `10000.00` | Cadena numérica con dos decimales. |
 
-### 5.7 Variables de Amazon SES
+### 5.7 Variables de la función de correo
 
-Estas variables se utilizan para configurar el envío de correos electrónicos mediante Amazon Simple Email Service (SES) v2.
+El backend solicita el envío a una Vercel Function mediante HTTP. Estas son las únicas variables de correo que necesita este repositorio:
 
 | Variable | Propósito | Requerida | Valor predeterminado | Formato y seguridad |
 |---|---|---|---|---|
-| `AWS_REGION` | Región de AWS donde se utiliza SES. | Sí, para enviar correos. | `eu-north-1` (ejemplo). | Texto. `email.config` exige un valor no vacío. |
-| `AWS_ACCESS_KEY_ID` | Identificador de la credencial IAM utilizada para SES. | Sí, para enviar correos. | Sin valor predeterminado. | Texto. Utilizar permisos mínimos, como `ses:SendEmail`. |
-| `AWS_SECRET_ACCESS_KEY` | Secreto de la credencial IAM. | Sí, para enviar correos. | Sin valor predeterminado. | Secreto crítico. No incluirlo en el repositorio ni en logs. |
-| `SES_FROM_EMAIL` | Dirección de correo remitente configurada en SES. | Sí, para enviar correos. | Sin valor predeterminado. | Correo válido, validado mediante Zod. Debe estar verificado en SES. |
+| `EMAIL_FUNCTION_URL` | Endpoint de la función que recibe los datos del comprobante. | Sí, para solicitar correos. | Sin valor predeterminado. | URL HTTP o HTTPS. Ejemplo: `https://frontend-escalapay.vercel.app/api/transaction-email`; utilizar el despliegue donde esté disponible la función. |
+| `EMAIL_FUNCTION_SECRET` | Secreto compartido entre Railway y la función de Vercel. | Sí, para solicitar correos. | Sin valor predeterminado. | Texto no vacío, enviado mediante `Authorization: Bearer <secreto>`. Configurar el mismo valor en ambos servicios. No es el JWT de un usuario. |
+
+`getEmailConfig()` fija un timeout de **5000 ms** para la petición HTTP. El backend no utiliza el SDK de SES ni necesita credenciales AWS o un remitente local; esa configuración corresponde a la función de Vercel. El secreto compartido se utiliza solo entre servidores y no debe exponerse al navegador.
 
 ### 5.8 Consideraciones de configuración y seguridad
 
@@ -410,7 +421,7 @@ Estas variables se utilizan para configurar el envío de correos electrónicos m
 
 - **Configuración de cotizaciones:** las variables se leen bajo demanda mediante `getQuoteConfig()`, por lo que se vuelve a consultar la configuración en cada cotización.
 
-- **Configuración de correo:** las variables de AWS y SES se validan mediante `getEmailConfig()` al intentar enviar un correo.
+- **Configuración de correo:** `getEmailConfig()` valida la URL y el secreto al solicitar una notificación. Si la configuración es inválida, el servicio registra el fallo y devuelve `false` sin afectar la operación confirmada.
 
 - **Protección de secretos:** el archivo `.env` está excluido mediante `.gitignore`, con la excepción de `.env.example`.
 
@@ -1682,54 +1693,84 @@ Esta sección establece las semánticas que el frontend debe respetar al consult
 
 ## 15. Confirmaciones por correo
 
-El módulo de confirmaciones por correo permite enviar notificaciones al usuario después de completar operaciones financieras, utilizando Amazon Simple Email Service (AWS SES).
+El módulo Email prepara las confirmaciones de `BUY`, `DEPOSIT` y `WITHDRAWAL` después de completar la operación. El envío se delega a una Vercel Function del proyecto frontend, que construye el correo y utiliza Amazon SES. El backend conserva la decisión de cuándo notificar y obtiene los datos del usuario y de la operación desde PostgreSQL.
 
 **Componentes principales:**
 
 | Archivo o componente | Responsabilidad |
 |---|---|
-| `client/sesClient.ts` | Configuración del cliente `SESv2Client` y comando `SendEmailCommand`. |
-| `config/email.config.ts` | Validación de `AWS_REGION` y `SES_FROM_EMAIL` mediante Zod. |
-| `schemas/email.schema.ts` | Validación mediante `discriminatedUnion` según el tipo de operación. |
-| `services/email.service.ts` | Implementación de `sendOperationConfirmation`. |
-| `services/operation-notification.service.ts` | Implementación de `notifyUserOperation`. |
-| `templates/purchaseConfirmation` | Plantilla de confirmación de compras. |
-| `templates/balanceConfirmation` | Plantilla de confirmación de depósitos y retiros. |
-| `templates/emailLayout` | Estructura común de los correos y función `escapeHtml`. |
-| `errors/EmailSendError.ts` | Error específico del envío de correos. |
+| `config/email.config.ts` | Valida `EMAIL_FUNCTION_URL` y `EMAIL_FUNCTION_SECRET`; fija el timeout HTTP en 5000 ms. |
+| `schemas/email.schema.ts` | `operationConfirmationSchema` valida el body por operación y `emailFunctionResponseSchema` exige un `messageId` no vacío. |
+| `services/email.service.ts` | `sendOperationConfirmation(input)` valida, llama a Vercel mediante `httpPost()` y devuelve `Promise<boolean>`. |
+| `services/operation-notification.service.ts` | `notifyUserOperation(userId, operation)` obtiene los datos del usuario y de la cotización, y prepara el body. |
+| `src/utils/httpClient.ts` | Transporte HTTP compartido: JSON, encabezados, timeout y clasificación de errores. |
+
+Las rutas de los primeros cuatro archivos son relativas a `src/modules/email/`. Las plantillas, el cliente SES y sus credenciales pertenecen al proyecto frontend y no forman parte de este módulo.
 
 ### 15.1. Flujo de notificación
 
-El proceso de envío funciona de la siguiente manera:
+1. El servicio financiero confirma la operación mediante `COMMIT`.
+2. El controlador invoca `notifyUserOperation` únicamente para operaciones nuevas (`replayed = false`). Una repetición idempotente no solicita otro correo.
+3. El servicio consulta los datos públicos del usuario (`name` y `email`). Para `BUY`, recupera las condiciones completas de la cotización original, sin volver a consultar tasas ni recalcular importes.
+4. Normaliza la fecha con `.toISOString()` y los importes con dos decimales. `sendOperationConfirmation` valida el objeto mediante `operationConfirmationSchema`.
+5. El backend envía el body a Vercel con el secreto compartido. La función valida los datos, selecciona la plantilla y solicita el envío a SES.
+6. El backend valida que la respuesta incluya un `messageId` no vacío y devuelve `true`. Si no puede confirmar el resultado, devuelve `false`.
 
-1. `notifyUserOperation` consulta los datos públicos del usuario (`name` y `email`).
-2. Para operaciones `BUY`, recupera las condiciones completas de la cotización asociada.
-3. No vuelve a consultar las tasas de cambio ni recalcula los importes.
-4. Los controladores invocan el servicio de notificación después de que el servicio financiero ejecuta `COMMIT`.
-5. La notificación se solicita únicamente cuando la operación es nueva. Una repetición idempotente no genera otro correo.
+```text
+Operación nueva confirmada en PostgreSQL
+    → notifyUserOperation(): datos del usuario y de la operación
+    → sendOperationConfirmation(): validación y POST autenticado
+    → Vercel Function: plantilla y envío mediante SES
+```
 
-### 15.2. Envío mediante AWS SES
+### 15.2. Solicitud a la función de Vercel
 
-El método `sendOperationConfirmation` realiza las siguientes tareas:
+La llamada es entre servidores y utiliza el endpoint configurado en `EMAIL_FUNCTION_URL`:
 
-- Valida los datos mediante `operationConfirmationSchema`.
-- Construye el mensaje en formato HTML y texto.
-- Envía el correo mediante AWS SES.
-- Devuelve un valor booleano según el resultado del envío.
+```http
+POST <EMAIL_FUNCTION_URL>
+Content-Type: application/json
+Authorization: Bearer <EMAIL_FUNCTION_SECRET>
+```
 
-Ante cualquier fallo, registra una advertencia (`warn`) mediante `logger` y devuelve `false`.
+Se utiliza `httpPost()` con un timeout de **cinco segundos**, incluida la lectura de la respuesta, y sin reintentos automáticos. El cliente serializa el body y rechaza estados HTTP no exitosos.
+
+La respuesta de éxito acordada con la función es HTTP `202` con:
+
+```json
+{
+  "messageId": "identificador-asignado-por-ses"
+}
+```
+
+El servicio exige una respuesta HTTP exitosa y un `messageId` válido para devolver `true`. Ante configuración inválida, errores HTTP, fallos de red, timeout o una respuesta inválida, registra una advertencia (`warn`) mediante `logger` y devuelve `false`. El registro incluye el identificador de operación, el tipo de error y, cuando existe, el estado HTTP; no incluye el secreto ni el contenido del correo.
+
+La función puede responder `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `405 METHOD_NOT_ALLOWED`, `500 INTERNAL_SERVER_ERROR` o `502 EMAIL_SEND_FAILED`. Son respuestas de la integración interna: no se trasladan como errores financieros al usuario.
 
 **Aislamiento de las operaciones financieras:**
 
 El envío de correo no revierte una operación financiera que ya fue confirmada mediante `COMMIT`. Por lo tanto, un fallo en la notificación no afecta la compra, el depósito o el retiro ya realizado.
 
-**Configuración del cliente SES:**
-
-- Se utiliza `maxAttempts: 1`, por lo que el SDK no realiza reintentos.
-- El cliente se destruye después del envío.
-- AWS SES devuelve un `MessageId` cuando acepta el mensaje.
+Si la petición vence o falla después de que la función haya enviado el correo, el backend puede no recibir la confirmación aunque SES lo haya aceptado. No se reintenta automáticamente ni se activa un envío directo alternativo desde Railway. La configuración del SDK de SES dentro de Vercel corresponde al proyecto que ejecuta la función.
 
 ### 15.3. Contenido de las plantillas
+
+Las plantillas HTML/texto se ejecutan en Vercel. El contrato conserva los nombres y datos del módulo original:
+
+| Campos | Formato |
+|---|---|
+| Comunes a todas las operaciones | `type`, `to`, `userName`, `transactionId`, `completedAt`. Todos obligatorios; correo válido y nombre e identificador no vacíos. |
+| `DEPOSIT` y `WITHDRAWAL` | `currency` y `amount`. En depósitos, el importe acreditado; en retiros, el descontado. |
+| `BUY` | `quoteId` (UUID), `sourceCurrency`, `targetCurrency`, `sourceAmount`, `feePercentage`, `feeAmount`, `amountToConvert`, `exchangeRate`, `targetAmount`, `provider`. |
+
+- Las monedas admitidas son `USD`, `EUR` y `ARS`.
+- Los importes monetarios son strings con punto decimal y exactamente dos decimales.
+- `feePercentage` es un número mayor o igual a cero y menor que 100; `exchangeRate` es un número positivo.
+- `provider` puede ser `frankfurter` o `exchange-rate-api`.
+- `completedAt` representa la confirmación de la operación. El esquema admite ISO con zona horaria y el servicio lo envía en UTC terminado en `Z`.
+- Se conservan `userName` y `completedAt`; no se renombran a `name` ni `createdAt`. El body de retiro no requiere `feeAmount` ni `totalDebited`.
+
+El contenido esperado de los comprobantes es:
 
 | Tipo de operación | Información incluida |
 |---|---|
@@ -1737,15 +1778,16 @@ El envío de correo no revierte una operación financiera que ya fue confirmada 
 | Depósito (`DEPOSIT`) | Moneda, importe e identificador de la operación. |
 | Retiro (`WITHDRAWAL`) | Moneda, importe e identificador de la operación. |
 
-Las plantillas utilizan `escapeHtml` para escapar contenido dinámico antes de incorporarlo al HTML.
+Las plantillas compartidas con el proyecto frontend utilizan `escapeHtml` para escapar contenido dinámico antes de incorporarlo al HTML. Su construcción y sus pruebas pertenecen a ese proyecto; el backend prueba la preparación de datos y la solicitud HTTP.
 
 ### 15.4. Consideraciones y limitaciones
 
-- El módulo no expone endpoints ni rutas públicas para enviar correos.
-- La aceptación del mensaje por AWS SES, identificada mediante el `MessageId`, significa que SES aceptó el mensaje para su procesamiento; no garantiza que haya llegado a la bandeja de entrada.
+- El backend no expone endpoints para enviar correos manualmente. La función de Vercel recibe únicamente las solicitudes autenticadas con el secreto compartido; el navegador no debe invocarla con ese secreto.
+- No se persiste una cola de correo ni se implementa deduplicación por `transactionId` en este módulo. La omisión de notificaciones en repeticiones idempotentes la realizan los controladores.
+- El `messageId` devuelto por la función identifica la aceptación por SES; no garantiza que el correo haya llegado a la bandeja de entrada.
 - La entrega depende de la configuración de la cuenta (sandbox o producción), de las identidades verificadas y de los sistemas receptores.
 
-**Nota:** el estado de la cuenta SES y la entrega real de los correos no fueron verificados en el código revisado.
+La verificación automatizada del backend simula la llamada HTTP. La validación del envío real requiere probar el despliegue de la función con su configuración de SES.
 
 ## 16. Manejo de errores
 
@@ -1915,7 +1957,9 @@ tests/**/*.test.ts
 
 ### 18.1. Resultados de la suite
 
-<text> </text>
+La verificación local posterior a la migración del correo a Vercel, sobre `feat/email-vercel-function`, finalizó con **289 pruebas en verde**, `npm run typecheck` sin errores y la comprobación de tipos de tests mediante `npx tsc --project tests/tsconfig.json --noEmit` sin errores. Las pruebas de correo utilizan HTTP simulado; este resultado no comprueba un envío real desde Vercel.
+
+**Antecedente de auditoría:**
 
 ```text
 Test Files  37 passed (37)
@@ -1927,7 +1971,7 @@ Los resultados corresponden a la suite completa en verde al momento de la audito
 
 Los resultados se reconfirmaron sin cambios el **11 de diciembre de 2026**, durante la revisión documental: 37 archivos y 252 pruebas en verde.
 
-Estas cifras y los conteos de uso de Supertest corresponden a la auditoría previa al chatbot; no incluyen sus nuevas pruebas, descritas en la sección 18.2.
+El bloque de auditoría anterior es histórico: corresponde a la versión previa al chatbot y a la migración del correo, no al total actual de pruebas.
 
 **Cobertura de pruebas:** este documento no declara ningún porcentaje de cobertura, ya que no se identificó una herramienta de cobertura ni un script asociado en el código revisado.
 
@@ -1941,10 +1985,10 @@ Estas cifras y los conteos de uso de Supertest corresponden a la auditoría prev
 | Rates | `frankfurterClient`, `exchangeRateApiClient`, `fx.service`, `fxCache`, `fxHistory.service`, `rates.routes`, `ratesHistory.routes`, `ratesHistory.schema` | Proveedores, fallback, caché, historial y contratos HTTP. |
 | Quotes | `quote.routes`, `quote.schema`, `quote.service`, `quoteCalculator` | Cálculo decimal, comisión, mínimos, vigencia, persistencia y errores. |
 | Wallet | `buy.controller`, `buy.service`, `deposit.schema/service`, `withdrawal.controller/service`, `wallet.controller/service/routes`, `transaction-history.*`, `chat-*-context` | Depósitos, retiros, compras, saldos, historial e idempotencia. |
-| Email | `email.service`, `operation-notification.service`, `sesClient` | Plantillas HTML/texto, escape, validaciones y fallos con SES simulado. |
+| Email | `email.service`, `operation-notification.service` | Preparación de los datos del usuario y cotización, validación del body y configuración, POST autenticado a Vercel, respuesta con `messageId`, y manejo de errores HTTP, red y timeout. |
 | Chat | `chat.schema`, `chatRateLimiter`, `faq.service`, `chat.service`, `chat.routes` | Validación estricta, límite por usuario, FAQ, reintento y respaldo de proveedores, cancelación global y endpoint protegido con JWT. |
 
-Las pruebas del cliente HTTP compartido también contemplan solicitudes POST y cancelación externa. Los proveedores de IA se simulan en las pruebas del servicio y del endpoint.
+Las pruebas del cliente HTTP compartido también contemplan solicitudes POST y cancelación externa. La función de correo y los proveedores de IA se simulan en las pruebas de los servicios correspondientes. Las pruebas de las plantillas y de la función de envío pertenecen al proyecto frontend.
 
 ### 18.3. Comandos disponibles
 
@@ -1961,7 +2005,7 @@ Los siguientes comandos permiten ejecutar las pruebas y validaciones del proyect
 
 - Las consultas a proveedores externos se simulan durante las pruebas.
 - Las pruebas de timeout y vencimiento utilizan temporizadores simulados.
-- Supertest se utiliza en 6 archivos para realizar pruebas de endpoints.
+- Supertest se utiliza para realizar pruebas de endpoints.
 - La auditoría ejecutó `npm run typecheck` sin errores de tipos.
 - La auditoría ejecutó `npm test` con toda la suite en verde.
 - Durante la auditoría documental no se modificó ni se añadió ninguna prueba.
@@ -1975,7 +2019,9 @@ Para desplegar EscalaPay en una plataforma compatible con Node.js, como Railway,
 - [ ] Configurar las variables de entorno necesarias.
 - [ ] Configurar la conexión a PostgreSQL mediante `DATABASE_URL` o las variables `DB_*`.
 - [ ] Configurar `JWT_SECRET`.
-- [ ] Configurar las credenciales y la región de AWS SES.
+- [ ] Configurar `EMAIL_FUNCTION_URL` y `EMAIL_FUNCTION_SECRET` en Railway; el secreto debe coincidir con el de Vercel.
+- [ ] Confirmar que la función de correo esté desplegada en la URL configurada y tenga su remitente, región y credenciales de SES en Vercel.
+- [ ] Verificar una notificación real de una operación nueva y retirar las variables antiguas de envío directo de Railway después de desplegar la migración.
 - [ ] Configurar la clave de ExchangeRate-API.
 - [ ] Ejecutar las migraciones mediante `npm run migrate`.
 - [ ] Compilar el proyecto mediante `npm run build`.
@@ -1996,6 +2042,7 @@ La siguiente tabla distingue los elementos verificables en el código de aquello
 | Campo `engines` en `package.json` | No existe. |
 | URL de un entorno desplegado | No hay una URL de backend configurada en el código. Solo se identifican los orígenes CORS del frontend. No verificado en el código revisado. |
 | Estado real del servicio, de SES y de la base de datos de producción | No verificado en el código revisado. |
+| Integración de correo | El backend valida y solicita el envío mediante HTTP. La función y la configuración de SES se despliegan desde el proyecto frontend; los tests locales simulan esa llamada. |
 
 ### 19.3. Recomendaciones de despliegue
 
@@ -2036,6 +2083,8 @@ Para garantizar una integración consistente entre los equipos de backend y fron
 
 11. **Chatbot:** enviar únicamente `{ message }` a `POST /api/chat` con JWT y mostrar `reply` como texto. Configurar un timeout de **20 segundos solo para Chat**, gestionar HTTP `429` y `503`, y no enviar roles ni el historial visual al backend.
 
+12. **Confirmaciones por correo:** el backend prepara el body y llama a la función de Vercel después del `COMMIT`, solo para operaciones nuevas. La función conserva el contrato descrito en la [sección 15](#15-confirmaciones-por-correo). El secreto es exclusivamente de servidor a servidor y el navegador no debe solicitar otro envío al completar la operación.
+
 ## 21. Reglas de negocio
 
 La siguiente tabla resume las reglas de negocio identificadas en el código y sus respectivas fuentes de implementación.
@@ -2059,7 +2108,7 @@ La siguiente tabla resume las reglas de negocio identificadas en el código y su
 | Estado de transacción | La base de datos admite únicamente `COMPLETED`. | Migración `005`. |
 | Tasa de la compra | Se obtiene de la cotización asociada; la tabla `transactions` no almacena la tasa. | `buy.service`. |
 | Token | JWT con `sub` correspondiente al usuario, vigencia de un día y sin refresh token. | `auth.service`. |
-| Correo | Se envía únicamente para operaciones nuevas y después del `COMMIT`. Un fallo de envío no revierte la operación. | Controladores y `email.service`. |
+| Correo | Se solicita a Vercel únicamente para operaciones nuevas y después del `COMMIT`, con timeout HTTP de cinco segundos y sin reintentos automáticos del backend. Un fallo no revierte la operación. | Controladores, `email.config` y `email.service`. |
 
 ## 22. Alcance, limitaciones y pendientes
 
@@ -2073,9 +2122,9 @@ Las siguientes funcionalidades están respaldadas por el código y las pruebas d
 - Compra basada en una cotización, con bloqueos, idempotencia, registro en el ledger y marcado de uso.
 - Historial de transacciones con filtros y paginación.
 - Consulta de tasas actuales con fallback y caché, e historial de tasas mediante Frankfurter.
-- Confirmaciones por correo mediante AWS SES para operaciones `BUY`, `DEPOSIT` y `WITHDRAWAL`.
+- Preparación y solicitud de confirmaciones para `BUY`, `DEPOSIT` y `WITHDRAWAL` a una Vercel Function que envía mediante AWS SES.
 - Chatbot informativo mediante `POST /api/chat`, protegido con JWT, con FAQ locales, proveedores Gemini/OpenRouter y límite de solicitudes por usuario.
-- Manejo centralizado de errores, logger con sanitización y suite de pruebas con 37 archivos y 252 pruebas en verde.
+- Manejo centralizado de errores, logger con sanitización y suite de pruebas con 289 pruebas en verde en la verificación local posterior a la migración del correo (ver sección 18.1).
 
 ### 22.2. Funcionalidades no implementadas
 
