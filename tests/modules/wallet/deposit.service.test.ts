@@ -1,4 +1,3 @@
-
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Creamos un mock de la conexión a la base de datos.
@@ -26,7 +25,7 @@ const createMockClient = () => ({
 const validDeposit = {
   userId: "user-id",
   currency: "USD",
-  amount: "100.00",
+  amount: "1000.00",
   idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
 };
 
@@ -61,7 +60,43 @@ describe("Deposit service", () => {
     }
   );
 
-  // 3. Rechaza claves de idempotencia que no sean UUID válidos.
+    // 3. Rechaza depósitos por debajo del mínimo permitido.
+  it.each([
+    ["USD", "999.99"],
+    ["EUR", "999.99"],
+    ["ARS", "1499.99"],
+  ])(
+    "rejects deposits below the minimum: %s - %s",
+    async (currency, amount) => {
+      await expect(
+        createDeposit({ ...validDeposit, currency, amount })
+      ).rejects.toMatchObject({
+        code: "DEPOSIT_BELOW_MINIMUM",
+      });
+
+      expect(mockConnect).not.toHaveBeenCalled();
+    }
+  );
+
+  // 4. Rechaza depósitos por encima del máximo permitido.
+  it.each([
+    ["USD", "5000.01"],
+    ["EUR", "5000.01"],
+    ["ARS", "8000000.01"],
+  ])(
+    "rejects deposits above the maximum: %s - %s",
+    async (currency, amount) => {
+      await expect(
+        createDeposit({ ...validDeposit, currency, amount })
+      ).rejects.toMatchObject({
+        code: "DEPOSIT_ABOVE_MAXIMUM",
+      });
+
+      expect(mockConnect).not.toHaveBeenCalled();
+    }
+  );
+
+  // 5. Rechaza claves de idempotencia que no sean UUID válidos.
   it("rejects an invalid idempotency key", async () => {
     await expect(
       createDeposit({
@@ -75,7 +110,7 @@ describe("Deposit service", () => {
     expect(mockConnect).not.toHaveBeenCalled();
   });
 
-  // 4. Comprueba el flujo exitoso de un depósito.
+  // 6. Comprueba el flujo exitoso de un depósito.
   it("creates a deposit and updates the balance", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -109,9 +144,9 @@ describe("Deposit service", () => {
 
     expect(client.query).toHaveBeenCalledTimes(8);
 
-    expect(client.query).toHaveBeenCalledWith(
+       expect(client.query).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO ledger_entries"),
-      ["transaction-id", "wallet-id", "USD", "100.00"]
+      ["transaction-id", "wallet-id", "USD", "1000.00"]
     );
 
     expect(client.release).toHaveBeenCalledOnce();
@@ -127,7 +162,7 @@ describe("Deposit service", () => {
       id: "transaction-id",
       type: "DEPOSIT",
       target_currency: "USD",
-      target_amount: "100.00",
+      target_amount: "1000.00",
       fee_amount: "0.00",
       status: "COMPLETED",
     };
@@ -150,7 +185,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 6. Impide utilizar la misma clave para una solicitud diferente.
+  // 7. Impide utilizar la misma clave para una solicitud diferente.
   it("rejects using the same idempotency key for a different amount", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -169,7 +204,7 @@ describe("Deposit service", () => {
       .mockResolvedValueOnce({ rows: [] } as never); // ROLLBACK
 
     await expect(
-      createDeposit({ ...validDeposit, amount: "120.00" })
+      createDeposit({ ...validDeposit, amount: "1200.00" })
     ).rejects.toMatchObject({
       code: "IDEMPOTENCY_CONFLICT",
     });
@@ -179,7 +214,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 7. Revierte la transacción cuando no se puede actualizar el saldo.
+  // 8. Revierte la transacción cuando no se puede actualizar el saldo.
   it("rolls back the transaction when the balance cannot be updated", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -206,7 +241,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 8. Revierte toda la operación si falla la inserción del ledger.
+  // 9. Revierte toda la operación si falla la inserción del ledger.
   it("rolls back the deposit when ledger insertion fails", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -236,7 +271,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 9. Si falla BEGIN, no intenta ejecutar ROLLBACK.
+  // 10. Si falla BEGIN, no intenta ejecutar ROLLBACK.
   it("does not rollback when BEGIN fails", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -256,7 +291,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 10. Si falla ROLLBACK, conserva el error original
+  // 11. Si falla ROLLBACK, conserva el error original
   // y descarta la conexión dañada.
   it("preserves the original error and destroys the client when rollback fails", async () => {
     const client = createMockClient();

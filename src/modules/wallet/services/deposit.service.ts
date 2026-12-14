@@ -1,7 +1,7 @@
-
 import { Decimal } from "decimal.js";
 import { pool } from "../../../config/database.js";
 import { AppError } from "../../../middleware/errorHandler.js";
+import { DEPOSIT_LIMITS } from "../config/deposit-limits.js";
 
 interface DepositData {
   userId: string;
@@ -30,6 +30,24 @@ export const createDeposit = async ({
 
   if (!depositAmount.isFinite() || depositAmount.lte(0)) {
     throw new AppError(400, "Amount must be greater than zero", "INVALID_AMOUNT");
+  }
+
+    const limits = DEPOSIT_LIMITS[currency as keyof typeof DEPOSIT_LIMITS];
+
+  if (depositAmount.lt(limits.min)) {
+    throw new AppError(
+      400,
+      `Minimum deposit for ${currency} is ${limits.min}`,
+      "DEPOSIT_BELOW_MINIMUM"
+    );
+  }
+
+  if (depositAmount.gt(limits.max)) {
+    throw new AppError(
+      400,
+      `Maximum deposit for ${currency} is ${limits.max}`,
+      "DEPOSIT_ABOVE_MAXIMUM"
+    );
   }
 
   if (
