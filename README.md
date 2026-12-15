@@ -27,6 +27,7 @@ Expone una API REST construida con Node.js, Express y TypeScript, persiste infor
 8. [Autenticación y seguridad](#8-autenticación-y-seguridad)
 9. [API REST](#9-api-rest)
 10. [Módulo Wallet](#10-módulo-wallet)
+     - [Depósitos y retiros](#104-depósitos-y-retiros)
 11. [Módulo Rates](#11-módulo-rates)
 12. [Módulo Quotes (cotizaciones)](#12-módulo-quotes-cotizaciones)
 13. [Flujo de compra](#13-flujo-de-compra)
@@ -1452,6 +1453,62 @@ Los servicios `getChatWalletContext(userId)` y `getChatTransactionContext(userId
 - El débito se ejecuta mediante una condición SQL (`AND b.amount >= $3`). Si no hay saldo suficiente, no se actualiza ninguna fila y se responde `INSUFFICIENT_FUNDS`. Así se evita que los balances queden negativos.
 - Los registros del ledger y de la transacción se insertan dentro de la misma transacción que modifica el saldo. Si ocurre un error, se revierte toda la operación.
 - Si el `ROLLBACK` falla, la conexión se descarta mediante `client.release(true)` en lugar de regresar al pool.
+
+
+### 10.4 Depósitos y retiros
+
+EscalaPay permite realizar operaciones simuladas de depósito y retiro sobre los balances de la wallet del usuario autenticado.
+
+Las operaciones admiten las monedas USD, EUR y ARS. Requieren autenticación mediante JWT y utilizan claves de idempotencia para evitar la ejecución duplicada de una misma solicitud.
+
+#### Depósitos
+
+**Endpoint:** `POST /api/deposits`
+
+Los depósitos son operaciones simuladas que acreditan el balance de la moneda seleccionada. No representan transferencias bancarias ni pagos reales y no utilizan un proveedor externo de pagos.
+
+##### Límites de depósito por moneda
+
+| Moneda | Monto mínimo | Monto máximo |
+|---|---:|---:|
+| USD | 2.00 | 5,000.00 |
+| EUR | 2.00 | 5,000.00 |
+| ARS | 1,500.00 | 8,000,000.00 |
+
+Estos valores corresponden a los límites configurados por EscalaPay para las solicitudes de depósito.
+
+##### Ejemplo de solicitud
+
+```json
+{
+  "currency": "USD",
+  "amount": "100.00",
+  "idempotencyKey": "550e8400-e29b-41d4-a716-446655440000"
+}
+```
+
+Todos los campos son obligatorios. El importe se envía como string decimal, con máximo dos posiciones decimales.
+
+El backend obtiene la identidad del usuario desde el JWT. No se deben enviar `userId` ni `walletId` en el cuerpo de la solicitud.
+
+##### Reglas de procesamiento
+
+- Valida la moneda y el importe según los límites configurados.
+- Verifica la clave de idempotencia para evitar depósitos duplicados.
+- Actualiza el balance de la moneda correspondiente.
+- Registra la transacción como `DEPOSIT`.
+- Registra el movimiento correspondiente en el ledger.
+- Ejecuta las operaciones de persistencia dentro de una transacción de base de datos.
+
+#### Retiros
+
+**Endpoint:** `POST /api/withdrawals`
+
+Los retiros permiten debitar un importe del balance disponible de la moneda seleccionada.
+
+La operación requiere autenticación JWT, validación del importe y una clave de idempotencia. El backend verifica que exista saldo suficiente y registra la transacción y el movimiento correspondiente.
+
+Los retiros no tienen comisión según la implementación documentada.
 
 ## 11. Módulo Rates
 

@@ -1,11 +1,11 @@
 
 export const DEPOSIT_LIMITS = {
   USD: {
-    min: 1000,
+    min: 2,
     max: 5000,
   },
   EUR: {
-    min: 1000,
+    min: 2,
     max: 5000,
   },
   ARS: {
