@@ -59,7 +59,7 @@ El alcance actual contempla tres monedas almacenadas en la billetera:
 
 El módulo de cotizaciones admite únicamente el modo `SEND`: el usuario indica cuánto entrega en la moneda de origen y el backend calcula cuánto recibe en la moneda destino.
 
-El chatbot informativo responde consultas generales sobre EscalaPay mediante FAQ locales y proveedores de IA. No ejecuta operaciones ni consulta datos personales de la billetera.
+El chatbot orienta sobre el uso de EscalaPay mediante una guía central, FAQ locales y proveedores de IA. Explica los recorridos de las pantallas con instrucciones breves y flechas. Para consultas personales, el backend puede aportar los saldos y las últimas operaciones del usuario autenticado como contexto de solo lectura. El chat no ejecuta operaciones ni modifica datos.
 
 ### Consideraciones importantes
 
@@ -143,7 +143,7 @@ back-escalapay/
 │   ├── modules/
 │   │   ├── auth/                       # controllers, routes, schemas, services
 │   │   ├── chat/                       # client, config, controllers, errors,
-│   │   │                               # middleware, prompts, routes, schemas,
+│   │   │                               # knowledge, middleware, prompts, routes, schemas,
 │   │   │                               # services, types, utils
 │   │   ├── email/
 │   │   │   ├── config/
@@ -198,7 +198,7 @@ El árbol refleja la estructura de carpetas y archivos identificada en el códig
 | `quotes` | Validación, cálculo de cotizaciones (comisión y redondeo) y persistencia. |
 | `rates` | Tasas actuales con fallback, caché en memoria, historial de tasas y clientes HTTP de proveedores. |
 | `email` | Preparación y validación de los datos de confirmación, y solicitud autenticada a la Vercel Function que envía mediante SES. |
-| `chat` | Asistente informativo con FAQ locales, Gemini, respaldo OpenRouter y límite de solicitudes por usuario. |
+| `chat` | Guía de uso de la aplicación compartida entre FAQ e IA, contexto personal de solo lectura, Gemini, respaldo OpenRouter y límite por usuario. |
 | `middleware` | Autenticación JWT y manejo centralizado de errores. |
 | `database` | Migraciones SQL y ejecutor de migraciones. |
 | `utils / types` | Cliente HTTP reutilizable, tipos relacionados y logger con sanitización. |
@@ -1403,6 +1403,7 @@ La respuesta es un objeto directo, sin contenedor `data`. `reply` es el texto de
 | 400 | `VALIDATION_ERROR` | Body o mensaje inválidos. | `{ message, code }` |
 | 401 | Según el middleware JWT. | Token ausente, inválido o vencido. | `{ message }` |
 | 429 | `RATE_LIMIT_EXCEEDED` | Se superaron cinco solicitudes en una ventana móvil de 60 segundos. | `{ status, code, message }` |
+| 503 | `CHAT_CONTEXT_UNAVAILABLE` | Falló la consulta de los datos de la cuenta necesarios para una pregunta personal. | `{ status, code, message }` |
 | 503 | `CHAT_UNAVAILABLE` | No hay una FAQ adecuada y los proveedores no entregaron una respuesta utilizable dentro del presupuesto. | `{ status, code, message }` |
 | 500 | `INTERNAL_SERVER_ERROR` | Error inesperado derivado al manejador global. | `{ status, code, message }` |
 
@@ -1442,8 +1443,8 @@ Los servicios `getChatWalletContext(userId)` y `getChatTransactionContext(userId
 
 - No crean billeteras ni balances.
 - No modifican saldos, transacciones ni registros del ledger.
-- En el código revisado no existe un endpoint que los exponga. Actualmente solo se invocan desde sus pruebas unitarias.
-- Su integración definitiva con un módulo de Chat está pendiente.
+- El servicio Chat los invoca cuando detecta una consulta personal. El usuario se obtiene del JWT, no del body.
+- No tienen endpoints independientes: sus resultados se utilizan internamente como contexto para la respuesta del asistente.
 - `chat-transaction-context` reutiliza `getTransactionHistory` con `page: 1` y `limit: 10`, y adapta los campos para compartirlos como contexto.
 
 ### 10.3 Consistencia y bloqueos
@@ -1887,7 +1888,7 @@ La API presenta diferentes estructuras de error según el controlador, servicio 
 | Historial (validación) | `{ status, code, message, errors: flatten }` | `VALIDATION_ERROR` |
 | Rates, Quotes e historial de tasas | `{ message, code }` | `VALIDATION_ERROR`, `FX_PROVIDERS_UNAVAILABLE`, `SAME_CURRENCY` |
 | Chat (validación) | `{ message, code }` | `VALIDATION_ERROR` |
-| Chat (límite y disponibilidad) | `{ status, code, message }` | `RATE_LIMIT_EXCEEDED`, `CHAT_UNAVAILABLE` |
+| Chat (límite, contexto y disponibilidad) | `{ status, code, message }` | `RATE_LIMIT_EXCEEDED`, `CHAT_CONTEXT_UNAVAILABLE`, `CHAT_UNAVAILABLE` |
 | Auth (controlador y servicio) | `{ message }` o `{ message, errors }` | Correo ya registrado, credenciales incorrectas |
 | Middleware JWT | `{ message }` | Token inválido o expirado |
 | Balances (404) | `{ message: "Wallet not found" }` | Billetera no encontrada |
@@ -1910,6 +1911,7 @@ Los códigos observados en la implementación incluyen:
 | `FX_HISTORY_UNAVAILABLE` | Historial de tasas no disponible. |
 | `RATE_LIMIT_EXCEEDED` | Límite de solicitudes del chatbot superado. |
 | `CHAT_UNAVAILABLE` | No se obtuvo una respuesta utilizable del chatbot. |
+| `CHAT_CONTEXT_UNAVAILABLE` | No se pudo consultar el contexto personal necesario para responder. |
 | `INVALID_CURRENCY` | Moneda inválida. |
 | `INVALID_AMOUNT` | Importe inválido. |
 | `INVALID_IDEMPOTENCY_KEY` | Clave de idempotencia inválida. |
@@ -2014,6 +2016,10 @@ tests/**/*.test.ts
 
 ### 18.1. Resultados de la suite
 
+La revisión de `feat/chat-product-guide` finalizó con **342 pruebas aprobadas en 41 archivos**, incluyendo 38 pruebas de FAQ y recorridos. Pasaron `npm run typecheck`, `npx tsc --project tests/tsconfig.json --noEmit` y `git diff --check`. Los proveedores de IA se simulan: el estilo de las respuestas y el rechazo de consultas ajenas también requieren comprobación manual con los proveedores reales.
+
+**Antecedente de la migración del correo:**
+
 La verificación local posterior a la migración del correo a Vercel, sobre `feat/email-vercel-function`, finalizó con **289 pruebas en verde**, `npm run typecheck` sin errores y la comprobación de tipos de tests mediante `npx tsc --project tests/tsconfig.json --noEmit` sin errores. Las pruebas de correo utilizan HTTP simulado; este resultado no comprueba un envío real desde Vercel.
 
 **Antecedente de auditoría:**
@@ -2043,7 +2049,7 @@ El bloque de auditoría anterior es histórico: corresponde a la versión previa
 | Quotes | `quote.routes`, `quote.schema`, `quote.service`, `quoteCalculator` | Cálculo decimal, comisión, mínimos, vigencia, persistencia y errores. |
 | Wallet | `buy.controller`, `buy.service`, `deposit.schema/service`, `withdrawal.controller/service`, `wallet.controller/service/routes`, `transaction-history.*`, `chat-*-context` | Depósitos, retiros, compras, saldos, historial e idempotencia. |
 | Email | `email.service`, `operation-notification.service` | Preparación de los datos del usuario y cotización, validación del body y configuración, POST autenticado a Vercel, respuesta con `messageId`, y manejo de errores HTTP, red y timeout. |
-| Chat | `chat.schema`, `chatRateLimiter`, `faq.service`, `chat.service`, `chat.routes` | Validación estricta, límite por usuario, FAQ, reintento y respaldo de proveedores, cancelación global y endpoint protegido con JWT. |
+| Chat | `chat.schema`, `chatRateLimiter`, `faq.service`, `chat.service`, `chat.routes` | Validación estricta, límite por usuario, reconocimiento de preguntas y alias, recorridos de la aplicación, valores configurables del cotizador, consultas ambiguas, contexto personal, reintento y respaldo, cancelación global y endpoint protegido con JWT. |
 
 Las pruebas del cliente HTTP compartido también contemplan solicitudes POST y cancelación externa. La función de correo y los proveedores de IA se simulan en las pruebas de los servicios correspondientes. Las pruebas de las plantillas y de la función de envío pertenecen al proyecto frontend.
 
@@ -2180,8 +2186,8 @@ Las siguientes funcionalidades están respaldadas por el código y las pruebas d
 - Historial de transacciones con filtros y paginación.
 - Consulta de tasas actuales con fallback y caché, e historial de tasas mediante Frankfurter.
 - Preparación y solicitud de confirmaciones para `BUY`, `DEPOSIT` y `WITHDRAWAL` a una Vercel Function que envía mediante AWS SES.
-- Chatbot informativo mediante `POST /api/chat`, protegido con JWT, con FAQ locales, proveedores Gemini/OpenRouter y límite de solicitudes por usuario.
-- Manejo centralizado de errores, logger con sanitización y suite de pruebas con 289 pruebas en verde en la verificación local posterior a la migración del correo (ver sección 18.1).
+- Chatbot mediante `POST /api/chat`, protegido con JWT, con guía central de la aplicación, recorridos con flechas, FAQ locales, contexto personal de solo lectura, proveedores Gemini/OpenRouter y límite por usuario.
+- Manejo centralizado de errores, logger con sanitización y suite de 342 pruebas en verde en 41 archivos en la revisión de la guía del chat (ver sección 18.1).
 
 ### 22.2. Funcionalidades no implementadas
 
@@ -2192,7 +2198,7 @@ Las siguientes capacidades no deben considerarse disponibles en la versión actu
 - Moneda COP como balance almacenado. La billetera opera únicamente con USD, EUR y ARS.
 - Endpoint público para enviar correos manualmente ni garantía de entrega de los correos a la bandeja de entrada.
 - Historial de tasas como registro de operaciones del usuario ni historial de precios minuto a minuto.
-- Endpoints que expongan los servicios de contexto de Chat. Actualmente solo existen funciones de lectura.
+- Endpoints independientes para los servicios de contexto de Chat. Sus funciones de lectura ya se utilizan internamente al responder consultas personales.
 - Configuración de despliegue en el repositorio, integración continua y medición de cobertura.
 - Lint y formateo automatizados. No hay scripts ni configuración asociados en el repositorio.
 
@@ -2210,7 +2216,7 @@ Los siguientes puntos corresponden a recomendaciones y posibles mejoras futuras;
 
 5. **Cobertura de pruebas:** incorporar una herramienta de cobertura y su script asociado si se desea publicar porcentajes de cobertura.
 
-6. **Servicios de contexto de Chat:** decidir si se expondrán mediante una API y documentar esa funcionalidad únicamente si llega a implementarse.
+6. **Guía y contexto de Chat:** mantener los recorridos alineados con los nombres y pasos del frontend, y documentar cualquier ampliación de los datos personales disponibles para el asistente. Los servicios actuales son internos y de solo lectura.
 
 ## 23. Glosario
 
@@ -2235,19 +2241,21 @@ Los siguientes puntos corresponden a recomendaciones y posibles mejoras futuras;
 
 ## 24. Chatbot informativo
 
-El módulo `src/modules/chat/` brinda orientación general sobre EscalaPay. Su contrato HTTP se documenta en [POST /api/chat](#914-post-apichat) y sus variables de entorno en la [sección 5.9](#59-variables-del-chatbot).
+El módulo `src/modules/chat/` orienta sobre las pantallas y operaciones de EscalaPay. Las consultas personales pueden utilizar contexto autorizado del usuario autenticado. Su contrato HTTP se documenta en [POST /api/chat](#914-post-apichat) y sus variables de entorno en la [sección 5.9](#59-variables-del-chatbot).
 
 ### 24.1. Flujo de respuesta
 
-1. Busca una respuesta entre las FAQ locales. Normaliza el texto, contempla preguntas y alias, y responde localmente cuando reconoce una única FAQ.
-2. Si no encuentra una FAQ adecuada, consulta Gemini con instrucciones de sistema definidas en el backend y separadas del mensaje del usuario.
-3. Gemini permite un único reintento, con espera de un segundo, ante errores de red, timeout o estados HTTP `408`, `500`, `502`, `503` y `504`.
-4. Si Gemini no entrega una respuesta utilizable, intenta una vez con OpenRouter, siempre que quede presupuesto de tiempo.
-5. Si no obtiene respuesta, devuelve HTTP `503 CHAT_UNAVAILABLE`.
+1. Valida el mensaje e identifica mediante patrones si necesita contexto personal.
+2. Para preguntas generales, busca una respuesta entre las FAQ locales. Normaliza el texto y contempla preguntas y alias. Responde localmente cuando reconoce una única FAQ; si hay varias coincidencias, continúa con la IA.
+3. Para preguntas identificadas como personales, omite las FAQ y consulta los balances existentes y las últimas 10 operaciones del usuario mediante los servicios de Wallet. Si esa consulta falla, devuelve HTTP `503 CHAT_CONTEXT_UNAVAILABLE`.
+4. Cuando necesita IA, consulta Gemini con la guía del producto y, si corresponde, el contexto personal. Las instrucciones de sistema se envían separadas del mensaje del usuario.
+5. Gemini permite un único reintento, con espera de un segundo, ante errores de red, timeout o estados HTTP `408`, `500`, `502`, `503` y `504`.
+6. Si Gemini no entrega una respuesta utilizable, intenta una vez con OpenRouter, siempre que quede presupuesto de tiempo.
+7. Si no obtiene respuesta, devuelve HTTP `503 CHAT_UNAVAILABLE`.
 
 Las respuestas de los proveedores se validan antes de devolverlas. El backend construye el objeto `{ reply, provider }`; el modelo genera únicamente el texto de respuesta. `httpPost()` no realiza reintentos automáticos: el servicio Chat controla el reintento de Gemini.
 
-Las FAQ incluyen monedas, uso de la billetera, cotizaciones, comisiones y operaciones simuladas. La comisión y la vigencia se obtienen de la configuración actual del cotizador.
+Las FAQ y la IA comparten `knowledge/chatProductGuide.ts`. La guía cubre Dashboard y saldos, navegación, depósitos, retiros, compras, cotizaciones, comisiones, mínimos, Movimientos y filtros, Tasas y períodos del gráfico, comprobantes, acceso y cierre de sesión. La comisión, la vigencia y los mínimos se obtienen de la configuración actual del cotizador.
 
 ### 24.2. Límites y tiempos
 
@@ -2260,15 +2268,27 @@ Las FAQ incluyen monedas, uso de la billetera, cotizaciones, comisiones y operac
 | Presupuesto global de proveedores | 15000 ms, con deadline y cancelación mediante `AbortController`, incluida la espera del reintento. |
 | Timeout acordado con frontend | 20000 ms, únicamente para Chat. |
 
-Los tiempos limitan la espera del backend; no garantizan una duración exacta de red observada desde el navegador.
+El presupuesto global de 15 segundos corresponde a los proveedores de IA y comienza después de la consulta de contexto personal, cuando existe. Los tiempos no garantizan una duración exacta observada desde el navegador.
 
 ### 24.3. Alcance y conversaciones
 
 - El chatbot no ejecuta compras, depósitos ni retiros, y no modifica datos.
-- No consulta balances ni movimientos personales ni utiliza los servicios de contexto de Wallet. Orienta al usuario hacia las pantallas correspondientes.
-- Los clientes de IA reciben las instrucciones generales del producto y el mensaje de la solicitud, sin herramientas de acceso a SQL, archivos u operaciones financieras.
+- El backend puede consultar los balances y movimientos recientes del usuario autenticado para aportar contexto a la IA. El asistente no debe inventar datos ausentes ni presentar las últimas operaciones como todo el historial.
+- Los clientes de IA reciben la guía del producto, el mensaje y, cuando corresponde, el contexto personal de solo lectura. El modelo no tiene herramientas de acceso directo a SQL, archivos u operaciones financieras.
+- Las instrucciones piden una explicación breve y, para consultas de uso o navegación, un recorrido con `→` y los nombres reales de las pantallas. No se agregan botones, enlaces ni campos al contrato HTTP.
+- Para tasas de cambio, la guía explica cómo utilizar la pantalla Tasas; el chat no incorpora una consulta directa de valores actuales ni crea cotizaciones.
 - Cada petición es independiente: no se persisten conversaciones ni se envía al modelo el historial visual del frontend.
 - El frontend debe mostrar `reply` como texto; las claves de los proveedores permanecen en el servidor.
+
+### 24.4. Organización de la guía y mantenimiento
+
+| Archivo dentro de `src/modules/chat/` | Responsabilidad |
+|---|---|
+| `knowledge/chatProductGuide.ts` | Fuente central de información del producto y recorridos verificados del frontend; utiliza la configuración actual de Quotes. |
+| `services/faq.service.ts` | Relaciona preguntas y alias con las respuestas de la guía. |
+| `prompts/chatSystemPrompt.ts` | Incluye la guía, las instrucciones de estilo y alcance, y el contexto personal autorizado para ambos proveedores de IA. |
+
+Al cambiar una pantalla, actualizar la guía y las pruebas de recorridos en `tests/modules/chat/faq.service.test.ts`. Las pruebas de consultas ajenas o intentos de cambiar instrucciones comprueban que no se resuelvan como FAQ; no demuestran por sí solas el comportamiento de la IA real.
 
 ## Mantenimiento del README
 
