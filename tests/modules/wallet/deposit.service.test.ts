@@ -25,7 +25,7 @@ const createMockClient = () => ({
 const validDeposit = {
   userId: "user-id",
   currency: "USD",
-  amount: "1000.00",
+  amount: "2.00",
   idempotencyKey: "060c31b2-1409-4871-a187-d48482a1fe0c",
 };
 
@@ -60,10 +60,10 @@ describe("Deposit service", () => {
     }
   );
 
-    // 3. Rechaza depósitos por debajo del mínimo permitido.
+  // 3. Rechaza depósitos por debajo del mínimo permitido.
   it.each([
-    ["USD", "999.99"],
-    ["EUR", "999.99"],
+    ["USD", "1.99"],
+    ["EUR", "1.99"],
     ["ARS", "1499.99"],
   ])(
     "rejects deposits below the minimum: %s - %s",
@@ -110,7 +110,53 @@ describe("Deposit service", () => {
     expect(mockConnect).not.toHaveBeenCalled();
   });
 
-  // 6. Comprueba el flujo exitoso de un depósito.
+  // 6. Comprueba que se aceptan los montos mínimos de cada moneda.
+  it.each([
+    ["USD", "2.00"],
+    ["EUR", "2.00"],
+    ["ARS", "1500.00"],
+  ])(
+    "accepts the minimum deposit: %s - %s",
+    async (currency, amount) => {
+      const client = createMockClient();
+      mockConnect.mockResolvedValue(client as never);
+
+      client.query
+        .mockResolvedValueOnce({ rows: [] } as never) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ id: "wallet-id" }] } as never) // Wallet
+        .mockResolvedValueOnce({ rows: [] } as never) // Sin depósito anterior
+        .mockResolvedValueOnce({ rows: [] } as never) // Crear balance
+        .mockResolvedValueOnce({
+          rows: [{
+            id: "transaction-id",
+            type: "DEPOSIT",
+            status: "COMPLETED",
+            target_currency: currency,
+            target_amount: amount,
+            fee_amount: "0.00",
+          }],
+        } as never) // Crear transacción
+        .mockResolvedValueOnce({
+          rows: [{ amount }],
+        } as never) // Actualizar saldo
+        .mockResolvedValueOnce({ rows: [] } as never) // Ledger
+        .mockResolvedValueOnce({ rows: [] } as never); // COMMIT
+
+      const result = await createDeposit({
+        ...validDeposit,
+        currency,
+        amount,
+      });
+
+      expect(result.replayed).toBe(false);
+      expect(result.balance).toBe(amount);
+      expect(result.transaction.id).toBe("transaction-id");
+      expect(client.release).toHaveBeenCalledOnce();
+      expect(client.release).toHaveBeenCalledWith(false);
+    }
+  );
+
+  // 7. Comprueba el flujo exitoso de un depósito.
   it("creates a deposit and updates the balance", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -126,12 +172,12 @@ describe("Deposit service", () => {
           type: "DEPOSIT",
           status: "COMPLETED",
           target_currency: "USD",
-          target_amount: "100.00",
+          target_amount: "2.00",
           fee_amount: "0.00",
         }],
       } as never) // Crear transacción
       .mockResolvedValueOnce({
-        rows: [{ amount: "100.00" }],
+        rows: [{ amount: "2.00" }],
       } as never) // Actualizar saldo
       .mockResolvedValueOnce({ rows: [] } as never) // Ledger
       .mockResolvedValueOnce({ rows: [] } as never); // COMMIT
@@ -139,21 +185,21 @@ describe("Deposit service", () => {
     const result = await createDeposit(validDeposit);
 
     expect(result.replayed).toBe(false);
-    expect(result.balance).toBe("100.00");
+    expect(result.balance).toBe("2.00");
     expect(result.transaction.id).toBe("transaction-id");
 
     expect(client.query).toHaveBeenCalledTimes(8);
 
-       expect(client.query).toHaveBeenCalledWith(
+    expect(client.query).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO ledger_entries"),
-      ["transaction-id", "wallet-id", "USD", "1000.00"]
+      ["transaction-id", "wallet-id", "USD", "2.00"]
     );
 
     expect(client.release).toHaveBeenCalledOnce();
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 5. Repetir la misma solicitud devuelve la transacción existente.
+  // 8. Repetir la misma solicitud devuelve la transacción existente.
   it("returns the existing transaction when the request is repeated", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -162,7 +208,7 @@ describe("Deposit service", () => {
       id: "transaction-id",
       type: "DEPOSIT",
       target_currency: "USD",
-      target_amount: "1000.00",
+      target_amount: "2.00",
       fee_amount: "0.00",
       status: "COMPLETED",
     };
@@ -185,7 +231,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 7. Impide utilizar la misma clave para una solicitud diferente.
+  // 9. Impide utilizar la misma clave para una solicitud diferente.
   it("rejects using the same idempotency key for a different amount", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -198,13 +244,13 @@ describe("Deposit service", () => {
           id: "transaction-id",
           type: "DEPOSIT",
           target_currency: "USD",
-          target_amount: "100.00",
+          target_amount: "2.00",
         }],
       } as never) // Operación anterior
       .mockResolvedValueOnce({ rows: [] } as never); // ROLLBACK
 
     await expect(
-      createDeposit({ ...validDeposit, amount: "1200.00" })
+      createDeposit({ ...validDeposit, amount: "3.00" })
     ).rejects.toMatchObject({
       code: "IDEMPOTENCY_CONFLICT",
     });
@@ -214,7 +260,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 8. Revierte la transacción cuando no se puede actualizar el saldo.
+  // 10. Revierte la transacción cuando no se puede actualizar el saldo.
   it("rolls back the transaction when the balance cannot be updated", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -241,7 +287,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 9. Revierte toda la operación si falla la inserción del ledger.
+  // 11. Revierte toda la operación si falla la inserción del ledger.
   it("rolls back the deposit when ledger insertion fails", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -255,7 +301,7 @@ describe("Deposit service", () => {
         rows: [{ id: "transaction-id" }],
       } as never) // Crear transacción
       .mockResolvedValueOnce({
-        rows: [{ amount: "100.00" }],
+        rows: [{ amount: "2.00" }],
       } as never) // Actualizar saldo
       .mockRejectedValueOnce(
         new Error("Ledger insertion failed")
@@ -271,7 +317,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 10. Si falla BEGIN, no intenta ejecutar ROLLBACK.
+  // 12. Si falla BEGIN, no intenta ejecutar ROLLBACK.
   it("does not rollback when BEGIN fails", async () => {
     const client = createMockClient();
     mockConnect.mockResolvedValue(client as never);
@@ -291,7 +337,7 @@ describe("Deposit service", () => {
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  // 11. Si falla ROLLBACK, conserva el error original
+  // 13. Si falla ROLLBACK, conserva el error original
   // y descarta la conexión dañada.
   it("preserves the original error and destroys the client when rollback fails", async () => {
     const client = createMockClient();
