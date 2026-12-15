@@ -1,4 +1,4 @@
-import { getQuoteConfig } from "../../quotes/config/quotes.js"
+import { getChatProductGuide } from "../knowledge/chatProductGuide.js"
 import type { ChatFaq } from "../types/chat.types.js"
 
 function normalizeText(value: string): string {
@@ -12,7 +12,7 @@ function normalizeText(value: string): string {
 }
 
 export function getChatFaqs(): ChatFaq[] {
-    const config = getQuoteConfig()
+    const guide = getChatProductGuide()
 
     return [
         {
@@ -22,7 +22,7 @@ export function getChatFaqs(): ChatFaq[] {
                 "como funciona escala pay",
                 "como funciona escalapay"
             ],
-            reply: "Escala Pay es una billetera multimoneda de un proyecto académico. Permite consultar saldos y tasas, generar cotizaciones y realizar depósitos, compras de divisas y retiros simulados."
+            reply: guide.overview
         },
         {
             question: "¿Qué monedas puedo utilizar?",
@@ -31,69 +31,205 @@ export function getChatFaqs(): ChatFaq[] {
                 "monedas disponibles",
                 "monedas soportadas"
             ],
-            reply: "Las monedas disponibles en la wallet son USD, EUR y ARS."
+            reply: guide.currencies
+        },
+        {
+            question: "¿Qué secciones tiene la aplicación?",
+            aliases: [
+                "que hay en cada pantalla",
+                "como navegar por la aplicacion",
+                "para que sirve cada seccion",
+                "que opciones tiene el menu"
+            ],
+            reply: guide.navigation
         },
         {
             question: "¿Cómo puedo consultar mi saldo?",
             aliases: [
                 "donde veo mi saldo",
-                "consultar mis saldos",
-                "cuanto saldo tengo"
+                "donde consultar los saldos",
+                "donde esta el saldo disponible",
+                "como ver los saldos"
             ],
-            reply: "Podés consultar tus saldos en el dashboard de Escala Pay después de iniciar sesión. Este asistente general no consulta ni muestra tus balances personales."
+            reply: guide.balances
+        },
+        {
+            question: "¿Cómo puedo depositar dinero?",
+            aliases: [
+                "como depositar",
+                "quiero depositar",
+                "quiero ingresar dinero",
+                "como ingresar dinero",
+                "quiero cargar saldo",
+                "como cargar saldo",
+                "quiero agregar dinero",
+                "donde puedo depositar"
+            ],
+            reply: guide.deposit
+        },
+        {
+            question: "¿Cómo puedo retirar dinero?",
+            aliases: [
+                "como retirar",
+                "quiero retirar dinero",
+                "quiero retirar saldo",
+                "quiero sacar dinero",
+                "quiero sacar plata",
+                "como sacar dinero",
+                "donde puedo retirar"
+            ],
+            reply: guide.withdrawal
         },
         {
             question: "¿Cómo puedo convertir monedas?",
             aliases: [
                 "como comprar divisas",
                 "como cambiar monedas",
-                "como hago una compra de divisas"
+                "como hago una compra de divisas",
+                "quiero comprar dolares",
+                "quiero comprar euros",
+                "quiero cambiar monedas",
+                "como convertir mi dinero"
             ],
-            reply: "Desde Operaciones, elegí la moneda de origen, la de destino y cuánto querés cambiar. Revisá la cotización con la comisión y el importe que recibirías. La compra se ejecuta cuando confirmás una cotización válida."
+            reply: guide.purchase
         },
         {
             question: "¿Qué es una cotización?",
             aliases: [
                 "que significa cotizacion",
-                "para que sirve una cotizacion"
+                "para que sirve una cotizacion",
+                "como obtener una cotizacion",
+                "como generar una cotizacion",
+                "donde veo la cotizacion"
             ],
-            reply: "Una cotización contiene las condiciones propuestas para un cambio: importe de origen, comisión, tasa e importe a recibir. Generarla no modifica ni reserva saldos."
+            reply: guide.quote
         },
         {
             question: "¿Cuánto tiempo dura una cotización?",
             aliases: [
                 "cuanto dura una cotizacion",
                 "cuanto dura la cotizacion",
-                "vigencia de la cotizacion"
+                "vigencia de la cotizacion",
+                "se vencio la cotizacion",
+                "mi cotizacion vencio",
+                "que hago si vence la cotizacion"
             ],
-            reply: `La vigencia configurada es de ${config.ttlSeconds} segundos. Si vence, debés solicitar y aceptar una nueva cotización antes de realizar la compra.`
+            reply: guide.quoteExpiration
         },
         {
             question: "¿Escala Pay cobra comisiones?",
             aliases: [
                 "escalapay cobra comisiones",
                 "cual es la comision",
-                "cuanto cobran de comision"
+                "cuanto cobran de comision",
+                "que comision tiene una compra",
+                "depositar tiene comision",
+                "retirar tiene comision"
             ],
-            reply: `La comisión configurada para compras de divisas es del ${config.feePercentage} %, descontada del importe ingresado, sin spread comercial propio. Actualmente los depósitos y retiros no tienen comisión propia de Escala Pay. Revisá siempre las condiciones mostradas antes de confirmar.`
+            reply: guide.fees
+        },
+        {
+            question: "¿Cuál es el mínimo para cambiar monedas?",
+            aliases: [
+                "minimo para cotizar",
+                "monto minimo para comprar divisas",
+                "importe minimo para cambiar",
+                "cuanto es lo minimo para cambiar"
+            ],
+            reply: guide.quoteMinimums
         },
         {
             question: "¿Dónde puedo ver mis movimientos?",
             aliases: [
                 "consultar mis movimientos",
                 "ver mis transacciones",
-                "historial de movimientos"
+                "historial de movimientos",
+                "donde veo las operaciones realizadas",
+                "como filtrar movimientos",
+                "donde veo las compras que hice"
             ],
-            reply: "Podés consultar tus operaciones en la pantalla Movimientos después de iniciar sesión. Allí aparecen los depósitos, compras de divisas y retiros registrados."
+            reply: guide.transactions
+        },
+        {
+            question: "¿Cómo puedo consultar las tasas de cambio?",
+            aliases: [
+                "donde veo las tasas",
+                "como consultar tasas de cambio",
+                "como ver el tipo de cambio",
+                "donde consultar el valor de una moneda",
+                "para que sirve la pantalla de tasas"
+            ],
+            reply: guide.rates
         },
         {
             question: "¿Puedo consultar el historial de tasas?",
             aliases: [
                 "evolucion de las tasas",
                 "grafico de tasas",
-                "ver tasas historicas"
+                "ver tasas historicas",
+                "como usar el grafico de tasas",
+                "como ver el historico de tasas"
             ],
-            reply: "Sí. En Tasas podés consultar la evolución histórica de un par de monedas con filtros de 7, 30 y 90 días o un período personalizado dentro del último año. Son tasas de referencia por fecha, no movimientos minuto a minuto."
+            reply: guide.ratesHistory
+        },
+        {
+            question: "¿Cómo consulto tasas entre dos fechas?",
+            aliases: [
+                "como usar el periodo personalizado",
+                "como elegir fechas en tasas",
+                "consultar tasas entre fechas",
+                "como aplicar fechas al grafico"
+            ],
+            reply: guide.customRatesHistory
+        },
+        {
+            question: "¿Qué hago si no sé si una operación se realizó?",
+            aliases: [
+                "no se si se realizo la operacion",
+                "no se si se hizo el deposito",
+                "no se si se hizo el retiro",
+                "no se si se hizo la compra",
+                "se perdio la respuesta de la operacion"
+            ],
+            reply: guide.operationProblems
+        },
+        {
+            question: "¿Qué hago si no recibí el correo de confirmación?",
+            aliases: [
+                "no me llego el correo",
+                "no recibi el comprobante",
+                "donde llega el comprobante",
+                "como funciona el correo de confirmacion",
+                "no me llego el email"
+            ],
+            reply: guide.confirmationEmail
+        },
+        {
+            question: "¿Cómo puedo registrarme?",
+            aliases: [
+                "como crear una cuenta",
+                "como me registro",
+                "quiero registrarme"
+            ],
+            reply: guide.registration
+        },
+        {
+            question: "¿Cómo puedo iniciar sesión?",
+            aliases: [
+                "como entrar a la aplicacion",
+                "como ingreso a mi cuenta",
+                "donde inicio sesion"
+            ],
+            reply: guide.login
+        },
+        {
+            question: "¿Cómo puedo cerrar sesión?",
+            aliases: [
+                "como salir de la cuenta",
+                "quiero cerrar sesion",
+                "donde cierro sesion"
+            ],
+            reply: guide.logout
         },
         {
             question: "¿Puedo realizar una operación desde el chat?",
@@ -103,7 +239,7 @@ export function getChatFaqs(): ChatFaq[] {
                 "retirar desde el chat",
                 "depositar desde el chat"
             ],
-            reply: "No. El chat ofrece información y orientación, pero no ejecuta compras, depósitos ni retiros. Realizá esas acciones desde Operaciones y revisá sus condiciones antes de confirmar."
+            reply: guide.chatScope
         }
     ]
 }
